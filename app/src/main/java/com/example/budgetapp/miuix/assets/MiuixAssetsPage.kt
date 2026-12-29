@@ -128,6 +128,14 @@ private data class AssetsSummaryUiState(
     val totalLentText: String = "0.00",
 )
 
+/** 「全部」标签下按资产分类聚合后的一组：分类名、组内资产、分类总资产文案。 */
+@Immutable
+private data class AssetCategoryGroup(
+    val name: String,
+    val accounts: List<AssetAccount>,
+    val totalText: String,
+)
+
 /**
  * 纯 Jetpack Compose + Miuix 实现的「资产」主模块：
  * - 1:1 保留原 Miuix 视觉与全部交互（顶栏互转/添加、总资产/负债/借出/待报销汇总卡含长按、
@@ -360,6 +368,32 @@ class MiuixAssetsPage(
             if (currentType == 0) list.sortedBy { it.type } else list
         }
 
+        // 「全部」标签下按资产分类聚合：分类标题显示该分类总资产，下方列出组内资产。
+        // 选中具体分类标签时保持原来的平铺列表，不再分组。
+        val showCategoryGroups = currentType == 0 && categoryFilterEnabled &&
+            selectedCategoryFilter == "全部" && assetCategories.isNotEmpty()
+        val groupedAccounts = remember(filteredAccounts, assetCategories, showCategoryGroups, isCurrencyEnabled) {
+            if (!showCategoryGroups) {
+                emptyList()
+            } else {
+                val byCategory = filteredAccounts.groupBy { acc ->
+                    acc.assetCategory?.trim().orEmpty().ifEmpty { "未分类" }
+                }
+                // 顺序：设置里排好的分类在前，其余分类按出现顺序，未分类放最后
+                val orderedNames = assetCategories.filter { it in byCategory } +
+                    byCategory.keys.filter { it !in assetCategories && it != "未分类" } +
+                    listOfNotNull("未分类".takeIf { it in byCategory })
+                orderedNames.map { name ->
+                    val accounts = byCategory.getValue(name)
+                    AssetCategoryGroup(
+                        name = name,
+                        accounts = accounts,
+                        totalText = formatCategoryTotal(accounts, isCurrencyEnabled)
+                    )
+                }
+            }
+        }
+
         val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
         LaunchedEffect(pagerState.currentPage) {
             currentMainTab = pagerState.currentPage
@@ -482,41 +516,40 @@ class MiuixAssetsPage(
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                items(filteredAccounts, key = { it.id }) { item ->
-                                    if (item.type == 3) {
-                                        InvestmentAssetCard(
+                                if (showCategoryGroups) {
+                                    groupedAccounts.forEach { group ->
+                                        item(key = "asset_category_header_${group.name}") {
+                                            AssetCategoryGroupHeader(
+                                                group = group,
+                                                labelColor = bareTextColor,
+                                                onClick = if (group.name in assetCategories) {
+                                                    {
+                                                        HapticUtils.tap(hostView, HapticUtils.Scope.TAB_FILTER)
+                                                        selectedCategoryFilter = group.name
+                                                    }
+                                                } else {
+                                                    null
+                                                }
+                                            )
+                                        }
+                                        items(group.accounts, key = { it.id }) { item ->
+                                            AssetAccountCard(
+                                                item = item,
+                                                isCurrencyEnabled = isCurrencyEnabled,
+                                                isCustomBg = isCustomBg,
+                                                hostView = hostView,
+                                                modifier = Modifier.animateItem()
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    items(filteredAccounts, key = { it.id }) { item ->
+                                        AssetAccountCard(
                                             item = item,
-                                            isDefault = item.id == defaultAssetId,
-                                            isCustomBg = isCustomBg,
-                                            modifier = Modifier.animateItem(),
-                                            onClick = { bounds ->
-                                                HapticUtils.tap(hostView, HapticUtils.Scope.BUTTON_ACTION)
-                                                MiuixAssetEditorActivity.startForEditFromBounds(activity, item, bounds)
-                                            },
-                                            onLongClick = {
-                                                HapticUtils.longPress(hostView)
-                                                toggleDefaultAsset(item)
-                                            }
-                                        )
-                                    } else {
-                                        NormalAssetCard(
-                                            item = item,
-                                            isDefault = item.id == defaultAssetId,
                                             isCurrencyEnabled = isCurrencyEnabled,
                                             isCustomBg = isCustomBg,
-                                            modifier = Modifier.animateItem(),
-                                            onClick = { bounds ->
-                                                HapticUtils.tap(hostView, HapticUtils.Scope.BUTTON_ACTION)
-                                                if (item.type == 4) {
-                                                    MiuixInstallmentDetailActivity.startFromBounds(activity, item, bounds)
-                                                } else {
-                                                    MiuixAssetEditorActivity.startForEditFromBounds(activity, item, bounds)
-                                                }
-                                            },
-                                            onLongClick = {
-                                                HapticUtils.longPress(hostView)
-                                                toggleDefaultAsset(item)
-                                            }
+                                            hostView = hostView,
+                                            modifier = Modifier.animateItem()
                                         )
                                     }
                                 }
@@ -721,6 +754,94 @@ class MiuixAssetsPage(
                     }
                 }
             }
+        }
+    }
+
+    /** 单个资产卡片（理财走专属卡片，其余走普通卡片），分组与平铺列表共用。 */
+    @Composable
+    private fun AssetAccountCard(
+        item: AssetAccount,
+        isCurrencyEnabled: Boolean,
+        isCustomBg: Boolean,
+        hostView: View,
+        modifier: Modifier = Modifier,
+    ) {
+        if (item.type == 3) {
+            InvestmentAssetCard(
+                item = item,
+                isDefault = item.id == defaultAssetId,
+                isCustomBg = isCustomBg,
+                modifier = modifier,
+                onClick = { bounds ->
+                    HapticUtils.tap(hostView, HapticUtils.Scope.BUTTON_ACTION)
+                    MiuixAssetEditorActivity.startForEditFromBounds(activity, item, bounds)
+                },
+                onLongClick = {
+                    HapticUtils.longPress(hostView)
+                    toggleDefaultAsset(item)
+                }
+            )
+        } else {
+            NormalAssetCard(
+                item = item,
+                isDefault = item.id == defaultAssetId,
+                isCurrencyEnabled = isCurrencyEnabled,
+                isCustomBg = isCustomBg,
+                modifier = modifier,
+                onClick = { bounds ->
+                    HapticUtils.tap(hostView, HapticUtils.Scope.BUTTON_ACTION)
+                    if (item.type == 4) {
+                        MiuixInstallmentDetailActivity.startFromBounds(activity, item, bounds)
+                    } else {
+                        MiuixAssetEditorActivity.startForEditFromBounds(activity, item, bounds)
+                    }
+                },
+                onLongClick = {
+                    HapticUtils.longPress(hostView)
+                    toggleDefaultAsset(item)
+                }
+            )
+        }
+    }
+
+    /** 分类分组标题：分类名 + 项数 + 该分类总资产；点击可切到该分类标签。 */
+    @Composable
+    private fun AssetCategoryGroupHeader(
+        group: AssetCategoryGroup,
+        labelColor: Color,
+        onClick: (() -> Unit)?,
+    ) {
+        val colors = MiuixTheme.colorScheme
+        val isMasked = PrivacyMaskManager.isMasked
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = group.name,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = labelColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "${group.accounts.size} 项",
+                fontSize = 12.sp,
+                color = labelColor.copy(alpha = 0.7f)
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            Text(
+                text = if (isMasked) PrivacyMaskManager.MASK_TEXT else group.totalText,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = colors.primary,
+                maxLines = 1
+            )
         }
     }
 
@@ -1165,6 +1286,26 @@ class MiuixAssetsPage(
                 if (cont.isActive) cont.resume(null)
             }
         })
+    }
+
+    /**
+     * 分类总资产：组内资产按币种分别汇总（多币种不混加）。
+     * 负债/分期按负数计，分期取剩余应还，与卡片上显示的金额一致。
+     */
+    private fun formatCategoryTotal(accounts: List<AssetAccount>, isCurrencyEnabled: Boolean): String {
+        val totals = TreeMap<String, Double>()
+        for (acc in accounts) {
+            val symbol = if (!acc.currencySymbol.isNullOrEmpty()) acc.currencySymbol else "¥"
+            val value = if (acc.type == 4) acc.remainingAmount else acc.amount
+            val signed = if (acc.type == 1 || acc.type == 4) -value else value
+            totals[symbol] = (totals[symbol] ?: 0.0) + signed
+        }
+        if (totals.isEmpty()) return "0.00"
+        // 单币种且未开启币种显示时与卡片保持一致，不带符号；多币种必须带符号区分
+        if (totals.size == 1 && !isCurrencyEnabled) {
+            return String.format(Locale.CHINA, "%.2f", totals.values.first())
+        }
+        return formatMultiCurrency(totals)
     }
 
     private fun formatMultiCurrency(map: Map<String, Double>): String {
