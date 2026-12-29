@@ -394,6 +394,24 @@ class MiuixAssetsPage(
             }
         }
 
+        // 分类分组折叠状态，持久化到本地，下次打开保持
+        var collapsedCategories by remember {
+            mutableStateOf(
+                assetDisplayPrefs.getStringSet("collapsed_asset_categories", emptySet())?.toSet()
+                    ?: emptySet()
+            )
+        }
+        val toggleCategoryCollapsed: (String) -> Unit = { name ->
+            collapsedCategories = if (name in collapsedCategories) {
+                collapsedCategories - name
+            } else {
+                collapsedCategories + name
+            }
+            assetDisplayPrefs.edit()
+                .putStringSet("collapsed_asset_categories", collapsedCategories)
+                .apply()
+        }
+
         val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
         LaunchedEffect(pagerState.currentPage) {
             currentMainTab = pagerState.currentPage
@@ -522,6 +540,11 @@ class MiuixAssetsPage(
                                             AssetCategoryGroupHeader(
                                                 group = group,
                                                 labelColor = bareTextColor,
+                                                collapsed = group.name in collapsedCategories,
+                                                onToggleCollapsed = {
+                                                    HapticUtils.tap(hostView, HapticUtils.Scope.TAB_FILTER)
+                                                    toggleCategoryCollapsed(group.name)
+                                                },
                                                 onClick = if (group.name in assetCategories) {
                                                     {
                                                         HapticUtils.tap(hostView, HapticUtils.Scope.TAB_FILTER)
@@ -532,14 +555,16 @@ class MiuixAssetsPage(
                                                 }
                                             )
                                         }
-                                        items(group.accounts, key = { it.id }) { item ->
-                                            AssetAccountCard(
-                                                item = item,
-                                                isCurrencyEnabled = isCurrencyEnabled,
-                                                isCustomBg = isCustomBg,
-                                                hostView = hostView,
-                                                modifier = Modifier.animateItem()
-                                            )
+                                        if (group.name !in collapsedCategories) {
+                                            items(group.accounts, key = { it.id }) { item ->
+                                                AssetAccountCard(
+                                                    item = item,
+                                                    isCurrencyEnabled = isCurrencyEnabled,
+                                                    isCustomBg = isCustomBg,
+                                                    hostView = hostView,
+                                                    modifier = Modifier.animateItem()
+                                                )
+                                            }
                                         }
                                     }
                                 } else {
@@ -804,11 +829,13 @@ class MiuixAssetsPage(
         }
     }
 
-    /** 分类分组标题：分类名 + 项数 + 该分类总资产；点击可切到该分类标签。 */
+    /** 分类分组标题：箭头折叠/展开，点标题切到该分类标签；显示项数与分类总资产。 */
     @Composable
     private fun AssetCategoryGroupHeader(
         group: AssetCategoryGroup,
         labelColor: Color,
+        collapsed: Boolean,
+        onToggleCollapsed: () -> Unit,
         onClick: (() -> Unit)?,
     ) {
         val colors = MiuixTheme.colorScheme
@@ -816,32 +843,52 @@ class MiuixAssetsPage(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
                 .padding(horizontal = 4.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = group.name,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = labelColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "${group.accounts.size} 项",
-                fontSize = 12.sp,
-                color = labelColor.copy(alpha = 0.7f)
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = if (isMasked) PrivacyMaskManager.MASK_TEXT else group.totalText,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = colors.primary,
-                maxLines = 1
-            )
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onToggleCollapsed() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (collapsed) "▸" else "▾",
+                    fontSize = 16.sp,
+                    color = labelColor
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = group.name,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = labelColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "${group.accounts.size} 项",
+                    fontSize = 12.sp,
+                    color = labelColor.copy(alpha = 0.7f)
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = if (isMasked) PrivacyMaskManager.MASK_TEXT else group.totalText,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.primary,
+                    maxLines = 1
+                )
+            }
         }
     }
 
