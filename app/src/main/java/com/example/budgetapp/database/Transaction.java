@@ -96,6 +96,21 @@ public class Transaction {
     @androidx.room.ColumnInfo(defaultValue = "0.0")
     public double targetAssetAmount = 0.0;
 
+    // 【资产子项】关联子项 ID（0=关联资产项本身；>0 时金额增减作用于子项，父项按子项之和更新）
+    @androidx.room.ColumnInfo(defaultValue = "0")
+    public int assetSubItemId = 0;
+
+    // 【资产子项】转账转入子项 ID（0=转入资产项本身）
+    @androidx.room.ColumnInfo(defaultValue = "0")
+    public int targetAssetSubItemId = 0;
+
+    // 【资产子项】子项名称快照（子项改名/删除后账单仍可显示「资产项 / 子项」）
+    @androidx.room.ColumnInfo(defaultValue = "")
+    public String assetSubItemName = "";
+
+    @androidx.room.ColumnInfo(defaultValue = "")
+    public String targetAssetSubItemName = "";
+
     public boolean hasTags() {
         return tags != null && !tags.trim().isEmpty();
     }

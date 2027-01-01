@@ -144,7 +144,7 @@ public class FinanceViewModel extends AndroidViewModel {
                 }
 
                 // 1b. 若为转账（type == 2）且关联了转入账户，同步更新转入账户余额
-                if (transaction.type == 2 && transaction.targetAssetId != 0 && transaction.targetAssetId != transaction.assetId) {
+                if (transaction.type == 2 && transaction.targetAssetId != 0 && !(transaction.targetAssetId == transaction.assetId && transaction.targetAssetSubItemId == transaction.assetSubItemId)) {
                     AssetAccount targetAsset = assetDao.getAssetByIdSync(transaction.targetAssetId);
                     if (targetAsset != null) {
                         applyTransferTargetBalance(targetAsset, transaction);
@@ -277,7 +277,7 @@ public class FinanceViewModel extends AndroidViewModel {
                 // 1. 处理己方支付账户（如微信、支付宝）的资产变更
                 newTx.assetAmount = 0.0;
                 newTx.targetAssetAmount = 0.0;
-                if (oldTx.assetId == newTx.assetId && oldTx.assetId != 0) {
+                if (oldTx.assetId == newTx.assetId && oldTx.assetSubItemId == newTx.assetSubItemId && oldTx.assetId != 0) {
                     AssetAccount asset = assetDao.getAssetByIdSync(oldTx.assetId);
                     if (asset != null) {
                         revertAssetBalance(asset, oldTx); // 先撤回旧金额
@@ -304,7 +304,9 @@ public class FinanceViewModel extends AndroidViewModel {
                 // 1b. 处理转账（type == 2）转入账户（targetAssetId）的变更
                 int oldTargetId = (oldTx.type == 2) ? oldTx.targetAssetId : 0;
                 int newTargetId = (newTx.type == 2) ? newTx.targetAssetId : 0;
-                if (oldTargetId == newTargetId && oldTargetId != 0) {
+                if (oldTargetId == newTargetId
+                        && oldTx.targetAssetSubItemId == newTx.targetAssetSubItemId
+                        && oldTargetId != 0) {
                     AssetAccount targetAsset = assetDao.getAssetByIdSync(oldTargetId);
                     if (targetAsset != null) {
                         revertTransferTargetBalance(targetAsset, oldTx);
@@ -312,14 +314,14 @@ public class FinanceViewModel extends AndroidViewModel {
                         assetDao.update(targetAsset);
                     }
                 } else {
-                    if (oldTargetId != 0 && oldTargetId != oldTx.assetId) {
+                    if (oldTargetId != 0 && !(oldTargetId == oldTx.assetId && oldTx.targetAssetSubItemId == oldTx.assetSubItemId)) {
                         AssetAccount oldTarget = assetDao.getAssetByIdSync(oldTargetId);
                         if (oldTarget != null) {
                             revertTransferTargetBalance(oldTarget, oldTx);
                             assetDao.update(oldTarget);
                         }
                     }
-                    if (newTargetId != 0 && newTargetId != newTx.assetId) {
+                    if (newTargetId != 0 && !(newTargetId == newTx.assetId && newTx.targetAssetSubItemId == newTx.assetSubItemId)) {
                         AssetAccount newTarget = assetDao.getAssetByIdSync(newTargetId);
                         if (newTarget != null) {
                             applyTransferTargetBalance(newTarget, newTx);
@@ -437,8 +439,103 @@ public class FinanceViewModel extends AndroidViewModel {
         return (a == null ? "" : a).equals(b == null ? "" : b);
     }
 
-    // 【增强】撤回账单对己方/转出资产的影响 (兼容跨币种精准回滚 + 0支出, 1收入, 2转账转出+手续费, 3负债, 4借出)
+
+    // ===== 子项粒度余额：tx 关联子项时增减作用于子项，父项按子项之和更新 =====
+    private AssetSubItem findSubItem(int assetId, int subId) {
+        if (subId <= 0) return null;
+        for (AssetSubItem sub : AppDatabase.getDatabase(getApplication())
+                .assetSubItemDao().getByAssetSync(assetId)) {
+            if (sub.id == subId) return sub;
+        }
+        return null;
+    }
+
+    private void applyAssetBalance(AssetAccount asset, Transaction tx) {
+        AssetSubItem sub = findSubItem(asset.id, tx.assetSubItemId);
+        if (sub == null) {
+            // 无子项关联；若资产项已有子项则不直接改总额（防静默不一致），
+            // 记账 UI 已要求有子项时选子项，此处兜底跳过余额变更
+            if (AppDatabase.getDatabase(getApplication()).assetSubItemDao()
+                    .countByAsset(asset.id) > 0) return;
+            applyAssetBalanceCore(asset, tx);
+            return;
+        }
+        AssetAccount shadow = new AssetAccount(asset.name, sub.amount, asset.type);
+        shadow.currencySymbol = asset.currencySymbol;
+        applyAssetBalanceCore(shadow, tx);
+        sub.amount = shadow.amount;
+        sub.updatedAt = System.currentTimeMillis();
+        AppDatabase db = AppDatabase.getDatabase(getApplication());
+        db.assetSubItemDao().update(sub);
+        AssetSubItemManager.recomputeParent(db, asset.id);
+        AssetAccount refreshed = assetDao.getAssetByIdSync(asset.id);
+        if (refreshed != null) asset.amount = refreshed.amount;
+    }
+
     private void revertAssetBalance(AssetAccount asset, Transaction tx) {
+        AssetSubItem sub = findSubItem(asset.id, tx.assetSubItemId);
+        if (sub == null) {
+            if (tx.assetSubItemId > 0) return; // 子项已删，不动父项总额
+            if (AppDatabase.getDatabase(getApplication()).assetSubItemDao()
+                    .countByAsset(asset.id) > 0) return;
+            revertAssetBalanceCore(asset, tx);
+            return;
+        }
+        AssetAccount shadow = new AssetAccount(asset.name, sub.amount, asset.type);
+        shadow.currencySymbol = asset.currencySymbol;
+        revertAssetBalanceCore(shadow, tx);
+        sub.amount = shadow.amount;
+        sub.updatedAt = System.currentTimeMillis();
+        AppDatabase db = AppDatabase.getDatabase(getApplication());
+        db.assetSubItemDao().update(sub);
+        AssetSubItemManager.recomputeParent(db, asset.id);
+        AssetAccount refreshed = assetDao.getAssetByIdSync(asset.id);
+        if (refreshed != null) asset.amount = refreshed.amount;
+    }
+
+    private void applyTransferTargetBalance(AssetAccount targetAsset, Transaction tx) {
+        AssetSubItem sub = findSubItem(targetAsset.id, tx.targetAssetSubItemId);
+        if (sub == null) {
+            if (AppDatabase.getDatabase(getApplication()).assetSubItemDao()
+                    .countByAsset(targetAsset.id) > 0) return;
+            applyTransferTargetBalanceCore(targetAsset, tx);
+            return;
+        }
+        AssetAccount shadow = new AssetAccount(targetAsset.name, sub.amount, targetAsset.type);
+        shadow.currencySymbol = targetAsset.currencySymbol;
+        applyTransferTargetBalanceCore(shadow, tx);
+        sub.amount = shadow.amount;
+        sub.updatedAt = System.currentTimeMillis();
+        AppDatabase db = AppDatabase.getDatabase(getApplication());
+        db.assetSubItemDao().update(sub);
+        AssetSubItemManager.recomputeParent(db, targetAsset.id);
+        AssetAccount refreshed = assetDao.getAssetByIdSync(targetAsset.id);
+        if (refreshed != null) targetAsset.amount = refreshed.amount;
+    }
+
+    private void revertTransferTargetBalance(AssetAccount targetAsset, Transaction tx) {
+        AssetSubItem sub = findSubItem(targetAsset.id, tx.targetAssetSubItemId);
+        if (sub == null) {
+            if (tx.targetAssetSubItemId > 0) return;
+            if (AppDatabase.getDatabase(getApplication()).assetSubItemDao()
+                    .countByAsset(targetAsset.id) > 0) return;
+            revertTransferTargetBalanceCore(targetAsset, tx);
+            return;
+        }
+        AssetAccount shadow = new AssetAccount(targetAsset.name, sub.amount, targetAsset.type);
+        shadow.currencySymbol = targetAsset.currencySymbol;
+        revertTransferTargetBalanceCore(shadow, tx);
+        sub.amount = shadow.amount;
+        sub.updatedAt = System.currentTimeMillis();
+        AppDatabase db = AppDatabase.getDatabase(getApplication());
+        db.assetSubItemDao().update(sub);
+        AssetSubItemManager.recomputeParent(db, targetAsset.id);
+        AssetAccount refreshed = assetDao.getAssetByIdSync(targetAsset.id);
+        if (refreshed != null) targetAsset.amount = refreshed.amount;
+    }
+
+    // 【增强】撤回账单对己方/转出资产的影响 (兼容跨币种精准回滚 + 0支出, 1收入, 2转账转出+手续费, 3负债, 4借出)
+    private void revertAssetBalanceCore(AssetAccount asset, Transaction tx) {
         double baseAmt = (tx.assetAmount > 0.004) ? tx.assetAmount : tx.amount;
         double feeAmt = Math.max(0.0, tx.transferFee);
         if (tx.type == 2 && feeAmt > 0.004 && tx.assetAmount > 0.004 && tx.amount > 0.004) {
@@ -458,7 +555,7 @@ public class FinanceViewModel extends AndroidViewModel {
     }
 
     // 【增强】应用账单对己方/转出资产的影响 (支持跨币种自动汇率换算并记录 assetAmount 以便精准撤回)
-    private void applyAssetBalance(AssetAccount asset, Transaction tx) {
+    private void applyAssetBalanceCore(AssetAccount asset, Transaction tx) {
         double baseAmt;
         if (tx.assetAmount > 0.004) {
             baseAmt = tx.assetAmount;
@@ -489,7 +586,7 @@ public class FinanceViewModel extends AndroidViewModel {
     }
 
     // 【转账】应用转账对转入账户的影响（支持跨币种换算并记录 targetAssetAmount）
-    private void applyTransferTargetBalance(AssetAccount targetAsset, Transaction tx) {
+    private void applyTransferTargetBalanceCore(AssetAccount targetAsset, Transaction tx) {
         if (targetAsset == null || tx == null || tx.type != 2) return;
         double inAmt;
         if (tx.targetAssetAmount > 0.004) {
@@ -511,7 +608,7 @@ public class FinanceViewModel extends AndroidViewModel {
     }
 
     // 【转账】撤回转账对转入账户的影响（优先按历史记录的 targetAssetAmount 精准回滚）
-    private void revertTransferTargetBalance(AssetAccount targetAsset, Transaction tx) {
+    private void revertTransferTargetBalanceCore(AssetAccount targetAsset, Transaction tx) {
         if (targetAsset == null || tx == null || tx.type != 2) return;
         double inAmt = (tx.targetAssetAmount > 0.004) ? tx.targetAssetAmount : tx.amount;
         if (targetAsset.type == 0) {
@@ -608,7 +705,7 @@ public class FinanceViewModel extends AndroidViewModel {
                 }
 
                 // 2a. 若为转账（type == 2）且关联了转入账户，撤回时同步回滚转入账户余额
-                if (transaction.type == 2 && transaction.targetAssetId != 0 && transaction.targetAssetId != targetAssetId) {
+                if (transaction.type == 2 && transaction.targetAssetId != 0 && !(transaction.targetAssetId == targetAssetId && transaction.targetAssetSubItemId == transaction.assetSubItemId)) {
                     AssetAccount transferTarget = assetDao.getAssetByIdSync(transaction.targetAssetId);
                     if (transferTarget != null) {
                         revertTransferTargetBalance(transferTarget, transaction);

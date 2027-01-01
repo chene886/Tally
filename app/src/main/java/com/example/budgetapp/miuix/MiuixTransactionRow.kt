@@ -205,10 +205,22 @@ fun MiuixTransactionRow(
 
     val assetAccount = assetMap[tx.assetId]
     val targetAssetAccount = if (tx.type == 2 && tx.targetAssetId > 0) assetMap[tx.targetAssetId] else null
+    val fromLabel = if (assetAccount != null && tx.assetSubItemName.orEmpty().isNotEmpty()) {
+        "${assetAccount.name} / ${tx.assetSubItemName}"
+    } else {
+        assetAccount?.name
+    }
+    val toLabel = if (targetAssetAccount != null &&
+        tx.targetAssetSubItemName.orEmpty().isNotEmpty()
+    ) {
+        "${targetAssetAccount.name} / ${tx.targetAssetSubItemName}"
+    } else {
+        targetAssetAccount?.name
+    }
     val assetDisplayName = when {
-        assetAccount != null && targetAssetAccount != null && !targetAssetAccount.name.isNullOrEmpty() ->
-            "${assetAccount.name} → ${targetAssetAccount.name}"
-        assetAccount != null -> assetAccount.name
+        fromLabel != null && !toLabel.isNullOrEmpty() ->
+            "$fromLabel → $toLabel"
+        assetAccount != null -> fromLabel
         else -> null
     }
     val hasRemarkOrPhoto = !tx.remark.isNullOrEmpty() || !tx.photoPath.isNullOrEmpty()

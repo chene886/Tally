@@ -78,7 +78,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.ViewModelProvider
+import com.example.budgetapp.database.AppDatabase
 import com.example.budgetapp.database.AssetAccount
+import com.example.budgetapp.database.AssetSubItem
 import com.example.budgetapp.database.Transaction
 import com.example.budgetapp.ui.PhotoActionActivity
 import com.example.budgetapp.util.AmountExpressionHelper
@@ -264,11 +266,35 @@ private fun MiuixRecordEditorScreen(
     val isCustomBg = remember(context) { ThemeConfig.isMiuixCustomBgActive(context) }
     val isDark = remember(context) { ThemeConfig.isMiuixEffectiveDark(context) }
 
-    val selectableAssets = remember(allAssets) {
+    // 关联端点到子项粒度：无子项资产项选本身；有手动子项必须选子项；
+    // 证券持仓子项（同步维护）不作为选项，纯证券账户不出现。
+    val subItemsLive by remember {
+        AppDatabase.getDatabase(context).assetSubItemDao().getAllLive()
+    }.observeAsState(emptyList())
+    data class AssetEndpoint(val asset: AssetAccount, val sub: AssetSubItem?, val label: String)
+    val selectableEndpoints = remember(allAssets, subItemsLive) {
+        val subsByAsset = subItemsLive.orEmpty().groupBy { it.assetId }
         buildList {
-            add(AssetAccount("不关联资产", 0.0, 0).apply { id = 0 })
-            allAssets.filter { it.type == 0 || it.type == 1 || it.type == 2 }.forEach { add(it) }
+            add(
+                AssetEndpoint(
+                    AssetAccount("不关联资产", 0.0, 0).apply { id = 0 }, null, "不关联资产"
+                )
+            )
+            allAssets.filter { it.type == 0 || it.type == 1 || it.type == 2 }.forEach { acc ->
+                val subs = subsByAsset[acc.id].orEmpty()
+                val manualSubs = subs.filter { it.source == AssetSubItem.SOURCE_MANUAL }
+                when {
+                    subs.isEmpty() -> add(AssetEndpoint(acc, null, acc.name.orEmpty()))
+                    manualSubs.isNotEmpty() -> manualSubs.forEach { sub ->
+                        add(AssetEndpoint(acc, sub, "${acc.name} / ${sub.name}"))
+                    }
+                    else -> Unit // 纯证券同步账户不作为记账关联选项
+                }
+            }
         }
+    }
+    val selectableAssets = remember(selectableEndpoints) {
+        selectableEndpoints.map { it.asset }
     }
 
     val expenseCategories = remember { CategoryManager.getExpenseCategories(context) }
@@ -347,16 +373,16 @@ private fun MiuixRecordEditorScreen(
     }
 
     // Pre-fill default asset for new transaction
-    LaunchedEffect(selectableAssets, isEditMode) {
-        if (!isEditMode && selectedAssetIndex == 0 && selectableAssets.size > 1) {
+    LaunchedEffect(selectableEndpoints, isEditMode) {
+        if (!isEditMode && selectedAssetIndex == 0 && selectableEndpoints.size > 1) {
             val defaultId = assistantConfig.defaultAssetId
-            val idx = selectableAssets.indexOfFirst { it.id == defaultId }
+            val idx = selectableEndpoints.indexOfFirst { it.asset.id == defaultId }
             if (idx > 0) selectedAssetIndex = idx
         }
     }
 
     // Pre-fill existing transaction once loaded
-    LaunchedEffect(existingTx, selectableAssets) {
+    LaunchedEffect(existingTx, selectableEndpoints) {
         val tx = existingTx ?: return@LaunchedEffect
         if (initializedFromExisting) return@LaunchedEffect
         initializedFromExisting = true
@@ -374,7 +400,9 @@ private fun MiuixRecordEditorScreen(
             String.format(Locale.US, "%.2f", tx.transferFee)
         } else ""
         if (tx.type == 2 && tx.targetAssetId > 0) {
-            val tIdx = selectableAssets.indexOfFirst { it.id == tx.targetAssetId }
+            val tIdx = selectableEndpoints.indexOfFirst {
+                it.asset.id == tx.targetAssetId && (it.sub?.id ?: 0) == tx.targetAssetSubItemId
+            }
             if (tIdx >= 0) selectedTargetAssetIndex = tIdx
         }
         timestampMillis = tx.date
@@ -404,7 +432,9 @@ private fun MiuixRecordEditorScreen(
             }
         }
         if (tx.assetId != 0) {
-            val idx = selectableAssets.indexOfFirst { it.id == tx.assetId }
+            val idx = selectableEndpoints.indexOfFirst {
+                it.asset.id == tx.assetId && (it.sub?.id ?: 0) == tx.assetSubItemId
+            }
             if (idx >= 0) selectedAssetIndex = idx
         }
         if (tx.ledgerId > 0L) {
@@ -462,14 +492,20 @@ private fun MiuixRecordEditorScreen(
             t
         } else ""
 
-        val assetId = if (isAssetEnabled && selectedAssetIndex in selectableAssets.indices) {
-            selectableAssets[selectedAssetIndex].id
-        } else 0
-        val targetAssetId = if (txType == 2 && isAssetEnabled && selectedTargetAssetIndex in selectableAssets.indices) {
-            selectableAssets[selectedTargetAssetIndex].id
-        } else 0
-        if (txType == 2 && assetId > 0 && targetAssetId == assetId) {
-            Toast.makeText(context, "转出账户与转入账户不能相同", Toast.LENGTH_SHORT).show()
+        val fromEndpoint = if (isAssetEnabled) selectableEndpoints.getOrNull(selectedAssetIndex) else null
+        val toEndpoint = if (txType == 2 && isAssetEnabled) {
+            selectableEndpoints.getOrNull(selectedTargetAssetIndex)
+        } else {
+            null
+        }
+        val assetId = fromEndpoint?.asset?.id ?: 0
+        val assetSubItemId = fromEndpoint?.sub?.id ?: 0
+        val targetAssetId = toEndpoint?.asset?.id ?: 0
+        val targetAssetSubItemId = toEndpoint?.sub?.id ?: 0
+        if (txType == 2 && assetId > 0 && targetAssetId == assetId &&
+            assetSubItemId == targetAssetSubItemId
+        ) {
+            Toast.makeText(context, "转出与转入不能相同", Toast.LENGTH_SHORT).show()
             return
         }
         val transferFee = if (txType == 2) {
@@ -522,8 +558,8 @@ private fun MiuixRecordEditorScreen(
         }
 
         val noteText = if (txType == 2) {
-            val fromName = selectableAssets.firstOrNull { it.id == assetId }?.takeIf { it.id > 0 }?.name
-            val toName = selectableAssets.firstOrNull { it.id == targetAssetId }?.takeIf { it.id > 0 }?.name
+            val fromName = fromEndpoint?.takeIf { it.asset.id > 0 }?.label
+            val toName = toEndpoint?.takeIf { it.asset.id > 0 }?.label
             val route = when {
                 fromName != null && toName != null -> "$fromName -> $toName"
                 fromName != null -> "$fromName 转出"
@@ -545,7 +581,11 @@ private fun MiuixRecordEditorScreen(
             remarkText.trim()
         ).apply {
             this.assetId = assetId
+            this.assetSubItemId = assetSubItemId
+            this.assetSubItemName = fromEndpoint?.sub?.name.orEmpty()
             this.targetAssetId = targetAssetId
+            this.targetAssetSubItemId = targetAssetSubItemId
+            this.targetAssetSubItemName = toEndpoint?.sub?.name.orEmpty()
             this.transferFee = transferFee
             this.currencySymbol = currencySymbol
             this.subCategory = if (txType == 0 || txType == 1) selectedSubCategory else ""
@@ -1329,11 +1369,11 @@ private fun MiuixRecordEditorScreen(
                     val dividerColor = MiuixTheme.colorScheme.dividerLine.copy(alpha = 0.55f)
                     MiuixSubPageCard(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            if (isAssetEnabled && selectableAssets.isNotEmpty()) {
+                            if (isAssetEnabled && selectableEndpoints.isNotEmpty()) {
                                 SuperDropdown(
                                     title = "转出账户",
-                                    items = selectableAssets.map { it.name },
-                                    selectedIndex = selectedAssetIndex.coerceIn(0, selectableAssets.lastIndex),
+                                    items = selectableEndpoints.map { it.label },
+                                    selectedIndex = selectedAssetIndex.coerceIn(0, selectableEndpoints.lastIndex),
                                     onSelectedIndexChange = { selectedAssetIndex = it }
                                 )
                                 HorizontalDivider(
@@ -1343,8 +1383,8 @@ private fun MiuixRecordEditorScreen(
                                 )
                                 SuperDropdown(
                                     title = "转入账户",
-                                    items = selectableAssets.map { it.name },
-                                    selectedIndex = selectedTargetAssetIndex.coerceIn(0, selectableAssets.lastIndex),
+                                    items = selectableEndpoints.map { it.label },
+                                    selectedIndex = selectedTargetAssetIndex.coerceIn(0, selectableEndpoints.lastIndex),
                                     onSelectedIndexChange = { selectedTargetAssetIndex = it }
                                 )
                                 if (selectedAssetIndex > 0 || selectedTargetAssetIndex > 0) {
@@ -1472,7 +1512,7 @@ private fun MiuixRecordEditorScreen(
                             )
                         }
                     }
-                    if (typeTabIndex != 4 && !isAaLedgerSelected && isAssetEnabled && selectableAssets.isNotEmpty()) {
+                    if (typeTabIndex != 4 && !isAaLedgerSelected && isAssetEnabled && selectableEndpoints.isNotEmpty()) {
                         HorizontalDivider(
                             modifier = Modifier.padding(horizontal = 16.dp),
                             thickness = 0.5.dp,
@@ -1480,8 +1520,8 @@ private fun MiuixRecordEditorScreen(
                         )
                         SuperDropdown(
                             title = "关联资产账户",
-                            items = selectableAssets.map { it.name },
-                            selectedIndex = selectedAssetIndex.coerceIn(0, selectableAssets.lastIndex),
+                            items = selectableEndpoints.map { it.label },
+                            selectedIndex = selectedAssetIndex.coerceIn(0, selectableEndpoints.lastIndex),
                             onSelectedIndexChange = { selectedAssetIndex = it }
                         )
                     }
