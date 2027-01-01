@@ -171,3 +171,23 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.zxing:core:3.5.3")
 }
+
+// 临时诊断：把编译错误行输出为 GitHub Actions annotation（定位后移除）
+val diagCaptured = java.util.Collections.synchronizedList(mutableListOf<String>())
+try {
+    val lm = (gradle as org.gradle.api.internal.GradleInternal).services
+        .get(org.gradle.internal.logging.LoggingManagerInternal::class.java)
+    lm.addOutputEventListener { event ->
+        if (event is org.gradle.internal.logging.events.LogEvent) {
+            val m = event.message ?: ""
+            if (m.contains("e: file") || m.contains("error:") || m.contains("FAILED") || m.contains("What went wrong")) {
+                diagCaptured.add(m.replace("\n", " | ").take(900))
+            }
+        }
+    }
+} catch (e: Exception) {
+    println("::warning::diag setup failed: ${e.message}")
+}
+gradle.buildFinished {
+    diagCaptured.take(25).forEach { println("::error::$it") }
+}
