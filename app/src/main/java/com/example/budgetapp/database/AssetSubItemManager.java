@@ -56,4 +56,72 @@ public final class AssetSubItemManager {
         // 删光子项时 recomputeParent 不改金额，保留最后汇总作为手动金额
         recomputeParent(db, assetId);
     }
+
+    /**
+     * 无子项粒度入口（报销、自动续费、负债/借出对方账户、自动/AI 记账等）的
+     * 金额增减兜底：无子项直接改父项；有子项落到手动「未分配」子项
+     * （不存在则创建），保证父项金额始终等于子项之和，不静默不一致。
+     * 用户可在资产页把未分配子项改名/转移到具体子项。
+     */
+    public static void applyDelta(AppDatabase db, AssetAccount asset, double delta) {
+        if (asset == null || Math.abs(delta) < 0.0000001) return;
+        List<AssetSubItem> subs = db.assetSubItemDao().getByAssetSync(asset.id);
+        if (subs.isEmpty()) {
+            asset.amount += delta;
+            asset.updateTime = System.currentTimeMillis();
+            db.assetAccountDao().update(asset);
+            return;
+        }
+        AssetSubItem unalloc = null;
+        int maxSort = -1;
+        for (AssetSubItem sub : subs) {
+            maxSort = Math.max(maxSort, sub.sortOrder);
+            if (sub.source == AssetSubItem.SOURCE_MANUAL
+                    && "UNALLOCATED".equals(sub.sourceKey)) {
+                unalloc = sub;
+            }
+        }
+        long now = System.currentTimeMillis();
+        if (unalloc == null) {
+            unalloc = new AssetSubItem();
+            unalloc.assetId = asset.id;
+            unalloc.name = "未分配";
+            unalloc.amount = delta;
+            unalloc.note = "由未选子项的金额变动自动生成，可改名或转移到具体子项";
+            unalloc.sortOrder = maxSort + 1;
+            unalloc.source = AssetSubItem.SOURCE_MANUAL;
+            unalloc.sourceKey = "UNALLOCATED";
+            unalloc.createdAt = now;
+            unalloc.updatedAt = now;
+            db.assetSubItemDao().insert(unalloc);
+        } else {
+            unalloc.amount += delta;
+            unalloc.updatedAt = now;
+            db.assetSubItemDao().update(unalloc);
+        }
+        recomputeParent(db, asset.id);
+        AssetAccount refreshed = db.assetAccountDao().getAssetByIdSync(asset.id);
+        if (refreshed != null) asset.amount = refreshed.amount;
+    }
+
+    /** 指定子项端点的增减（账单撤回等已知子项时）；子项已删则不动父项。 */
+    public static void applyDeltaToEndpoint(AppDatabase db, AssetAccount asset,
+                                            int subItemId, double delta) {
+        if (asset == null) return;
+        if (subItemId > 0) {
+            for (AssetSubItem sub : db.assetSubItemDao().getByAssetSync(asset.id)) {
+                if (sub.id == subItemId) {
+                    sub.amount += delta;
+                    sub.updatedAt = System.currentTimeMillis();
+                    db.assetSubItemDao().update(sub);
+                    recomputeParent(db, asset.id);
+                    AssetAccount refreshed = db.assetAccountDao().getAssetByIdSync(asset.id);
+                    if (refreshed != null) asset.amount = refreshed.amount;
+                    return;
+                }
+            }
+            return;
+        }
+        applyDelta(db, asset, delta);
+    }
 }
