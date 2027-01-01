@@ -134,12 +134,19 @@ public class MainActivity extends AppCompatActivity {
                         }
 
                         if (data.assets != null && !data.assets.isEmpty()) {
-                            for (AssetAccount a : data.assets) {
-                                AssetAccount newA = a;
-                                newA.id = 0; 
-                                financeViewModel.addAsset(newA);
-                            }
                             assetCount = data.assets.size();
+                            // 后台入库并记录新旧 id 映射，资产子项按映射恢复
+                            AppDatabase.databaseWriteExecutor.execute(() -> {
+                                AppDatabase db = AppDatabase.getDatabase(this);
+                                java.util.Map<Integer, Integer> idMap = new java.util.HashMap<>();
+                                for (AssetAccount a : data.assets) {
+                                    int oldId = a.id;
+                                    a.id = 0;
+                                    long newId = db.assetAccountDao().insert(a);
+                                    if (oldId != 0) idMap.put(oldId, (int) newId);
+                                }
+                                BackupManager.restoreAssetSubItems(this, data, idMap);
+                            });
                         }
 
                         if (recordCount > 0 || assetCount > 0) {

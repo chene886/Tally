@@ -535,12 +535,16 @@ public class FinanceViewModel extends AndroidViewModel {
     public void updateAsset(AssetAccount asset) {
         AppDatabase.databaseWriteExecutor.execute(() -> {
             assetDao.update(asset);
+            // 有子项时父项金额以子项之和为准，防止其他入口改总额造成不一致
+            com.example.budgetapp.database.AssetSubItemManager
+                    .recomputeParent(AppDatabase.getDatabase(getApplication()), asset.id);
             com.example.budgetapp.BackupManager.triggerAutoUploadIfEnabled(getApplication());
         });
     }
 
     public void deleteAsset(AssetAccount asset) {
         AppDatabase.databaseWriteExecutor.execute(() -> {
+            AppDatabase.getDatabase(getApplication()).assetSubItemDao().deleteByAsset(asset.id);
             assetDao.delete(asset);
             com.example.budgetapp.BackupManager.triggerAutoUploadIfEnabled(getApplication());
         });

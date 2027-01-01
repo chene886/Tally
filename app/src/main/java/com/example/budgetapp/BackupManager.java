@@ -223,6 +223,7 @@ public class BackupManager {
 
         // 完整导出 Room 业务表（周期记账、我的大件、多账本、AA 成员/账单、本机向量学习样本）
         AppDatabase db = AppDatabase.getDatabase(context);
+        data.assetSubItems = db.assetSubItemDao().getAllSync();
         data.recurringRules = db.recurringRuleDao().getAllRulesSync();
         data.bigItems = db.bigItemDao().getAllBigItemsSync();
         data.ledgers = db.ledgerDao().getAllLedgersSync();
@@ -828,6 +829,36 @@ public class BackupManager {
     public static BackupData importFromBeeCount(Context context, Uri uri, List<AssetAccount> allAssets) throws Exception {
         return com.example.budgetapp.backup.importers.ThirdPartyBillImporters.importFromBeeCount(context, uri, allAssets);
     }
+
+    /**
+     * 恢复资产子项：oldToNewAssetId 为备份内资产 id → 本机资产 id 映射
+     * （WebDAV 全量恢复资产 id 不变时传恒等映射）。先清现有子项再插入，
+     * 插入后按子项之和重算父项金额。调用方需在后台线程、资产已入库后调用。
+     */
+    public static void restoreAssetSubItems(
+            Context context, BackupData data, Map<Integer, Integer> oldToNewAssetId) {
+        if (data == null || data.assetSubItems == null) return;
+        AppDatabase db = AppDatabase.getDatabase(context);
+        db.assetSubItemDao().deleteAll();
+        java.util.Set<Integer> parents = new java.util.HashSet<>();
+        for (com.example.budgetapp.database.AssetSubItem item : data.assetSubItems) {
+            if (item == null) continue;
+            Integer newAssetId = oldToNewAssetId != null
+                    ? oldToNewAssetId.get(item.assetId) : item.assetId;
+            if (newAssetId == null || newAssetId == 0) continue;
+            item.id = 0;
+            item.assetId = newAssetId;
+            if (item.name == null) item.name = "";
+            if (item.note == null) item.note = "";
+            if (item.sourceKey == null) item.sourceKey = "";
+            db.assetSubItemDao().insert(item);
+            parents.add(newAssetId);
+        }
+        for (int parentId : parents) {
+            com.example.budgetapp.database.AssetSubItemManager.recomputeParent(db, parentId);
+        }
+    }
+
     public static BackupData importFromZip(Context context, Uri uri) throws Exception {
         return importFromZip(context, uri, null);
     }

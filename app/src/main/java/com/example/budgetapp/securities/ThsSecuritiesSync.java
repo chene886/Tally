@@ -9,6 +9,8 @@ import android.util.Base64;
 
 import com.example.budgetapp.database.AppDatabase;
 import com.example.budgetapp.database.AssetAccount;
+import com.example.budgetapp.database.AssetSubItem;
+import com.example.budgetapp.database.AssetSubItemManager;
 import com.example.budgetapp.util.LocalOnlyModeManager;
 import com.example.budgetapp.util.SecurePrefsHelper;
 
@@ -800,6 +802,9 @@ public final class ThsSecuritiesSync {
             try {
                 bindings.put(account.key, target.id);
             } catch (Exception ignored) {}
+            if (target.id != 0) {
+                syncThsSubItems(db, target.id, account);
+            }
             if (snap.accounts.size() == 1) setBoundAssetId(ctx, target.id);
         }
         prefs(ctx).edit().putString(K_ACCOUNT_BINDINGS, bindings.toString()).apply();
@@ -819,6 +824,58 @@ public final class ThsSecuritiesSync {
             ed.remove(K_TODAY_PCT);
         }
         ed.apply();
+    }
+
+
+    /**
+     * 持仓股票即证券资产项的子项（source=1，同步自动维护，手动不可改）：
+     * 每只股票一行（金额=市值，note 编码代码/股数/现价/今日涨跌供资产页展示），
+     * 闲置资金一行（金额=总资产-持仓市值-手动子项，保证父项金额=子项之和=总资产）。
+     * 未返回持仓明细时清掉旧同步子项，父项金额保持同步总资产。
+     */
+    private static void syncThsSubItems(AppDatabase db, int assetId, AccountSnapshot account) {
+        try {
+            db.assetSubItemDao().deleteByAssetAndSource(assetId, AssetSubItem.SOURCE_THS);
+            if (account.positions == null || account.positions.isEmpty()) return;
+            double positionsSum = 0.0;
+            int order = 0;
+            for (Position pos : account.positions) {
+                double mv = pos.marketValue != null ? pos.marketValue : 0.0;
+                positionsSum += mv;
+                String name = pos.name != null && !pos.name.isEmpty() ? pos.name
+                        : (pos.code != null ? pos.code : "持仓");
+                AssetSubItem item = new AssetSubItem(assetId, name, mv,
+                        encodePositionNote(pos), order++, AssetSubItem.SOURCE_THS);
+                item.sourceKey = pos.code != null ? pos.code : name;
+                db.assetSubItemDao().insert(item);
+            }
+            double manualSum = 0.0;
+            for (AssetSubItem existing : db.assetSubItemDao().getByAssetSync(assetId)) {
+                if (existing.source == AssetSubItem.SOURCE_MANUAL) manualSum += existing.amount;
+            }
+            double cash = account.totalAsset - positionsSum - manualSum;
+            if (Math.abs(cash) > 0.005 || account.cash != null) {
+                AssetSubItem cashItem = new AssetSubItem(assetId, "闲置资金", cash, "",
+                        order, AssetSubItem.SOURCE_THS);
+                cashItem.sourceKey = "CASH";
+                db.assetSubItemDao().insert(cashItem);
+            }
+            AssetSubItemManager.recomputeParent(db, assetId);
+        } catch (Exception ignored) {
+            // 子项同步失败不影响总资产已写入
+        }
+    }
+
+    /** note 编码：THS1|代码|股数|现价|今日盈亏|今日涨跌幅|持仓盈亏（空=无数据）。 */
+    private static String encodePositionNote(Position pos) {
+        StringBuilder sb = new StringBuilder("THS1");
+        Double[] vals = {pos.quantity, pos.price, pos.todayProfit, pos.todayPct, pos.profit};
+        sb.append('|').append(pos.code != null ? pos.code : "");
+        for (Double v : vals) {
+            sb.append('|');
+            if (v != null) sb.append(String.format(Locale.US, "%.4f", v));
+        }
+        return sb.toString();
     }
 
     private static JSONObject readBindings(Context ctx) {

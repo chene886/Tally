@@ -1,6 +1,7 @@
 package com.example.budgetapp;
 
 import com.example.budgetapp.database.AssetAccount;
+import com.example.budgetapp.database.AssetSubItem;
 import com.example.budgetapp.database.BigItem;
 import com.example.budgetapp.database.Goal;
 import com.example.budgetapp.database.LedgerEntity;
@@ -22,6 +23,7 @@ public class BackupData {
     public List<LedgerMemberEntity> aaMembers; // 【新增】AA 账本成员列表
     public List<SplitExpenseEntity> aaExpenses; // 【新增】AA 分摊账单列表
     public List<AssetAccount> assets;
+    public List<AssetSubItem> assetSubItems; // 资产子项（老版本备份为 null）
     public List<String> expenseCategories;
     public List<String> incomeCategories;
     public Map<String, List<String>> subCategoryMap;

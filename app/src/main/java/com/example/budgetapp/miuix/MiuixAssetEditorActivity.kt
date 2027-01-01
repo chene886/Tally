@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider
+import com.example.budgetapp.database.AppDatabase
 import com.example.budgetapp.database.AssetAccount
 import com.example.budgetapp.service.DailyInterestService
 import com.example.budgetapp.util.AssetCategoryManager
@@ -366,6 +367,16 @@ private fun MiuixAssetEditorForm(
     var amountText by remember(existing?.id) {
         mutableStateOf(if (existing != null) String.format(Locale.US, "%.2f", existing.amount) else "")
     }
+    // 有子项时金额由子项汇总，编辑页不可直接改总额
+    var subItemCount by remember(existing?.id) { mutableIntStateOf(0) }
+    LaunchedEffect(existing?.id) {
+        val id = existing?.id ?: 0
+        if (id != 0) {
+            subItemCount = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                AppDatabase.getDatabase(context).assetSubItemDao().countByAsset(id)
+            }
+        }
+    }
     var currencyIndex by remember(existing?.id) {
         val sym = existing?.currencySymbol?.takeIf { it.isNotEmpty() } ?: "¥"
         mutableIntStateOf(currencySymbols.indexOf(sym).coerceAtLeast(0))
@@ -595,6 +606,13 @@ private fun MiuixAssetEditorForm(
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            if (subItemCount > 0) {
+                                Text(
+                                    text = "已有 $subItemCount 个子项，金额由子项自动汇总，此处修改不会生效；请在资产页展开子项增删改。",
+                                    fontSize = 12.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                            }
                         } else {
                             TextField(
                                 value = totalInstallmentsText,
@@ -1097,7 +1115,12 @@ private fun MiuixAssetEditorForm(
 
                             val accountToSave = existing ?: AssetAccount(trimmedName, amount, currentType)
                             accountToSave.name = trimmedName
-                            accountToSave.amount = amount
+                            // 有子项时总额由子项汇总，忽略此处输入，避免静默不一致
+                            accountToSave.amount = if (subItemCount > 0 && existing != null) {
+                                existing.amount
+                            } else {
+                                amount
+                            }
                             accountToSave.type = currentType
                             accountToSave.currencySymbol = selectedCurrencySymbol
                             accountToSave.updateTime = System.currentTimeMillis()

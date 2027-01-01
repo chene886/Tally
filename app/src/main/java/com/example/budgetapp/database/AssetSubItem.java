@@ -1,0 +1,44 @@
+package com.example.budgetapp.database;
+
+import androidx.room.Entity;
+import androidx.room.Index;
+import androidx.room.PrimaryKey;
+
+/**
+ * 资产子项：每个资产项下面可建多个子项。
+ * source=0 手动维护；source=1 同花顺同步维护（持仓股票与闲置资金），手动不可改。
+ * 资产项有子项时，资产项金额 = 子项金额之和（见 AssetSubItemManager.recomputeParent）。
+ */
+@Entity(tableName = "asset_sub_items", indices = {@Index("assetId")})
+public class AssetSubItem {
+    public static final int SOURCE_MANUAL = 0;
+    public static final int SOURCE_THS = 1;
+
+    @PrimaryKey(autoGenerate = true)
+    public int id;
+
+    public int assetId;
+    public String name = "";
+    public double amount;
+    public String note = "";
+    public int sortOrder;
+    public int source = SOURCE_MANUAL;
+    /** 同步来源的稳定键（股票代码 / CASH），手动子项为空。 */
+    public String sourceKey = "";
+    public long createdAt;
+    public long updatedAt;
+
+    public AssetSubItem() {
+    }
+
+    public AssetSubItem(int assetId, String name, double amount, String note, int sortOrder, int source) {
+        this.assetId = assetId;
+        this.name = name != null ? name : "";
+        this.amount = amount;
+        this.note = note != null ? note : "";
+        this.sortOrder = sortOrder;
+        this.source = source;
+        this.createdAt = System.currentTimeMillis();
+        this.updatedAt = this.createdAt;
+    }
+}
