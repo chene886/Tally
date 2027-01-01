@@ -1731,9 +1731,8 @@ public class SelectToSpeakService extends AccessibilityService {
                                 : 0.0;
                         t.assetAmount = baseDelta;
                         double outDelta = baseDelta + feeDelta;
-                        if (fromAcc.type == 0) fromAcc.amount -= outDelta;
-                        else fromAcc.amount += outDelta;
-                        db.assetAccountDao().update(fromAcc);
+                        com.example.budgetapp.database.AssetSubItemManager.applyDelta(db, fromAcc,
+                                fromAcc.type == 0 ? -outDelta : outDelta);
                     }
                 }
                 if (t.targetAssetId > 0 && t.targetAssetId != assetId) {
@@ -1742,12 +1741,8 @@ public class SelectToSpeakService extends AccessibilityService {
                         double inDelta = com.example.budgetapp.util.ExchangeRateManager.convertAmountSync(
                                 getApplicationContext(), amount, t.currencySymbol, toAcc.currencySymbol);
                         t.targetAssetAmount = inDelta;
-                        if (toAcc.type == 0) toAcc.amount += inDelta;
-                        else {
-                            toAcc.amount -= inDelta;
-                            if (toAcc.amount < 0) toAcc.amount = 0;
-                        }
-                        db.assetAccountDao().update(toAcc);
+                        com.example.budgetapp.database.AssetSubItemManager.applyDelta(db, toAcc, toAcc.type == 0 ? inDelta
+                                : -Math.min(inDelta, Math.max(0.0, toAcc.amount)));
                     }
                 }
             }
@@ -1768,8 +1763,7 @@ public class SelectToSpeakService extends AccessibilityService {
                 if (existingTarget != null) {
                     double targetDelta = com.example.budgetapp.util.ExchangeRateManager.convertAmountSync(
                             getApplicationContext(), amount, t.currencySymbol, existingTarget.currencySymbol);
-                    existingTarget.amount += targetDelta;
-                    db.assetAccountDao().update(existingTarget);
+                    com.example.budgetapp.database.AssetSubItemManager.applyDelta(db, existingTarget, targetDelta);
                 } else {
                     AssetAccount newTarget = new AssetAccount(targetObject, 0, liabilityLoanType);
                     newTarget.amount = amount;
@@ -1784,11 +1778,8 @@ public class SelectToSpeakService extends AccessibilityService {
                 if (liabilityAccount != null) {
                     double repayDelta = com.example.budgetapp.util.ExchangeRateManager.convertAmountSync(
                             getApplicationContext(), amount, t.currencySymbol, liabilityAccount.currencySymbol);
-                    liabilityAccount.amount -= repayDelta;
-                    if (liabilityAccount.amount <= 0) {
-                        liabilityAccount.amount = 0;
-                    }
-                    db.assetAccountDao().update(liabilityAccount);
+                    com.example.budgetapp.database.AssetSubItemManager.applyDelta(db, liabilityAccount,
+                            -Math.min(repayDelta, Math.max(0.0, liabilityAccount.amount)));
                 }
             } else if (type == 1 && remark != null && !remark.isEmpty()) {
                 // 收入收款：检查备注是否匹配借出账户名称
@@ -1796,11 +1787,8 @@ public class SelectToSpeakService extends AccessibilityService {
                 if (lentAccount != null) {
                     double collectDelta = com.example.budgetapp.util.ExchangeRateManager.convertAmountSync(
                             getApplicationContext(), amount, t.currencySymbol, lentAccount.currencySymbol);
-                    lentAccount.amount -= collectDelta;
-                    if (lentAccount.amount <= 0) {
-                        lentAccount.amount = 0;
-                    }
-                    db.assetAccountDao().update(lentAccount);
+                    com.example.budgetapp.database.AssetSubItemManager.applyDelta(db, lentAccount,
+                            -Math.min(collectDelta, Math.max(0.0, lentAccount.amount)));
                 }
             }
 
@@ -1811,14 +1799,13 @@ public class SelectToSpeakService extends AccessibilityService {
                     double delta = com.example.budgetapp.util.ExchangeRateManager.convertAmountSync(
                             getApplicationContext(), amount, t.currencySymbol, asset.currencySymbol);
                     t.assetAmount = delta;
+                    double signedDelta = 0.0;
                     if (asset.type == 0) {
-                        if (type == 1) asset.amount += delta;
-                        else asset.amount -= delta;
+                        signedDelta = type == 1 ? delta : -delta;
                     } else if (asset.type == 1 || asset.type == 2) {
-                        if (type == 1) asset.amount -= delta;
-                        else asset.amount += delta;
+                        signedDelta = type == 1 ? -delta : delta;
                     }
-                    db.assetAccountDao().update(asset);
+                    com.example.budgetapp.database.AssetSubItemManager.applyDelta(db, asset, signedDelta);
                 }
             }
 

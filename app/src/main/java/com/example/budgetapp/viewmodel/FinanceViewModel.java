@@ -168,7 +168,7 @@ public class FinanceViewModel extends AndroidViewModel {
                             // 如果已有对象，累加欠款/借出额（跨币种自动换算）
                             double delta = com.example.budgetapp.util.ExchangeRateManager.convertAmountSync(
                                     getApplication(), transaction.amount, transaction.currencySymbol, targetAccount.currencySymbol);
-                            targetAccount.amount += delta;
+                            adjustAssetAmount(targetAccount, delta);
                             assetDao.update(targetAccount);
                         }
                     }
@@ -176,7 +176,7 @@ public class FinanceViewModel extends AndroidViewModel {
                     // 类型0（支出）：检查备注是否匹配负债账户名称，如果匹配则减少负债
                     AssetAccount liabilityAccount = assetDao.getAssetByNameAndType(transaction.note, 1);
                     if (liabilityAccount != null) {
-                        liabilityAccount.amount -= transaction.amount;
+                        adjustAssetAmount(liabilityAccount, -(transaction.amount));
                         // 如果负债已还清，可以选择删除账户或保留为0
                         if (liabilityAccount.amount <= 0) {
                             liabilityAccount.amount = 0;
@@ -187,7 +187,7 @@ public class FinanceViewModel extends AndroidViewModel {
                     // 类型1（收入）：检查备注是否匹配借出账户名称，如果匹配则减少借出
                     AssetAccount lentAccount = assetDao.getAssetByNameAndType(transaction.note, 2);
                     if (lentAccount != null) {
-                        lentAccount.amount -= transaction.amount;
+                        adjustAssetAmount(lentAccount, -(transaction.amount));
                         // 如果借出已收回，可以选择删除账户或保留为0
                         if (lentAccount.amount <= 0) {
                             lentAccount.amount = 0;
@@ -338,7 +338,7 @@ public class FinanceViewModel extends AndroidViewModel {
                         int oldTargetType = (oldTx.type == 3) ? 1 : 2;
                         AssetAccount oldTargetAccount = assetDao.getAssetByNameAndType(oldTx.targetObject, oldTargetType);
                         if (oldTargetAccount != null) {
-                            oldTargetAccount.amount -= oldTx.amount;
+                            adjustAssetAmount(oldTargetAccount, -(oldTx.amount));
                             if (oldTargetAccount.amount <= 0) {
                                 oldTargetAccount.amount = 0;
                             }
@@ -349,14 +349,14 @@ public class FinanceViewModel extends AndroidViewModel {
                     // 旧交易是支出还款：撤回时增加负债
                     AssetAccount liabilityAccount = assetDao.getAssetByNameAndType(oldTx.note, 1);
                     if (liabilityAccount != null) {
-                        liabilityAccount.amount += oldTx.amount;
+                        adjustAssetAmount(liabilityAccount, oldTx.amount);
                         assetDao.update(liabilityAccount);
                     }
                 } else if (oldTx.type == 1 && oldTx.note != null && !oldTx.note.isEmpty()) {
                     // 旧交易是收入收款：撤回时增加借出
                     AssetAccount lentAccount = assetDao.getAssetByNameAndType(oldTx.note, 2);
                     if (lentAccount != null) {
-                        lentAccount.amount += oldTx.amount;
+                        adjustAssetAmount(lentAccount, oldTx.amount);
                         assetDao.update(lentAccount);
                     }
                 }
@@ -371,7 +371,7 @@ public class FinanceViewModel extends AndroidViewModel {
                             newTargetAccount = new AssetAccount(newTx.targetObject, newTx.amount, newTargetType);
                             assetDao.insert(newTargetAccount);
                         } else {
-                            newTargetAccount.amount += newTx.amount;
+                            adjustAssetAmount(newTargetAccount, newTx.amount);
                             assetDao.update(newTargetAccount);
                         }
                     }
@@ -379,7 +379,7 @@ public class FinanceViewModel extends AndroidViewModel {
                     // 新交易是支出还款：减少负债
                     AssetAccount liabilityAccount = assetDao.getAssetByNameAndType(newTx.note, 1);
                     if (liabilityAccount != null) {
-                        liabilityAccount.amount -= newTx.amount;
+                        adjustAssetAmount(liabilityAccount, -(newTx.amount));
                         if (liabilityAccount.amount <= 0) {
                             liabilityAccount.amount = 0;
                         }
@@ -389,7 +389,7 @@ public class FinanceViewModel extends AndroidViewModel {
                     // 新交易是收入收款：减少借出
                     AssetAccount lentAccount = assetDao.getAssetByNameAndType(newTx.note, 2);
                     if (lentAccount != null) {
-                        lentAccount.amount -= newTx.amount;
+                        adjustAssetAmount(lentAccount, -(newTx.amount));
                         if (lentAccount.amount <= 0) {
                             lentAccount.amount = 0;
                         }
@@ -448,6 +448,12 @@ public class FinanceViewModel extends AndroidViewModel {
             if (sub.id == subId) return sub;
         }
         return null;
+    }
+
+    /** 直接增减资产金额的统一入口（有子项落未分配子项）。 */
+    private void adjustAssetAmount(AssetAccount asset, double delta) {
+        AssetSubItemManager.applyDelta(
+                AppDatabase.getDatabase(getApplication()), asset, delta);
     }
 
     private void applyAssetBalance(AssetAccount asset, Transaction tx) {
@@ -718,9 +724,9 @@ public class FinanceViewModel extends AndroidViewModel {
                     AssetAccount reimburseAsset = assetDao.getAssetByIdSync(transaction.reimburseAssetId);
                     if (reimburseAsset != null) {
                         if (reimburseAsset.type == 0) {
-                            reimburseAsset.amount -= transaction.reimbursedAmount;
+                            adjustAssetAmount(reimburseAsset, -(transaction.reimbursedAmount));
                         } else if (reimburseAsset.type == 1 || reimburseAsset.type == 2) {
-                            reimburseAsset.amount += transaction.reimbursedAmount;
+                            adjustAssetAmount(reimburseAsset, transaction.reimbursedAmount);
                         }
                         assetDao.update(reimburseAsset);
                     }
@@ -734,7 +740,7 @@ public class FinanceViewModel extends AndroidViewModel {
                         AssetAccount targetAccount = assetDao.getAssetByNameAndType(transaction.targetObject, targetAssetType);
                         if (targetAccount != null) {
                             // 撤回时，扣除这笔交易带来的欠款/借出金额
-                            targetAccount.amount -= transaction.amount;
+                            adjustAssetAmount(targetAccount, -(transaction.amount));
 
                             // 【预期效果实现】：如果撤回后，该对象欠款/借款金额归零（处理浮点精度 <= 0.01），则直接删除该资产
                             if (targetAccount.amount <= 0.01) {
@@ -748,14 +754,14 @@ public class FinanceViewModel extends AndroidViewModel {
                     // 撤回支出还款：增加负债
                     AssetAccount liabilityAccount = assetDao.getAssetByNameAndType(transaction.note, 1);
                     if (liabilityAccount != null) {
-                        liabilityAccount.amount += transaction.amount;
+                        adjustAssetAmount(liabilityAccount, transaction.amount);
                         assetDao.update(liabilityAccount);
                     }
                 } else if (transaction.type == 1 && transaction.note != null && !transaction.note.isEmpty()) {
                     // 撤回收入收款：增加借出
                     AssetAccount lentAccount = assetDao.getAssetByNameAndType(transaction.note, 2);
                     if (lentAccount != null) {
-                        lentAccount.amount += transaction.amount;
+                        adjustAssetAmount(lentAccount, transaction.amount);
                         assetDao.update(lentAccount);
                     }
                 }
@@ -873,9 +879,9 @@ public class FinanceViewModel extends AndroidViewModel {
                         double assetDelta = com.example.budgetapp.util.ExchangeRateManager.convertAmountSync(
                                 getApplication(), actualDelta, tx.currencySymbol, asset.currencySymbol);
                         if (asset.type == 0) {
-                            asset.amount += assetDelta;
+                            adjustAssetAmount(asset, assetDelta);
                         } else if (asset.type == 1 || asset.type == 2) {
-                            asset.amount = Math.max(0.0, asset.amount - assetDelta);
+                            adjustAssetAmount(asset, -Math.min(assetDelta, Math.max(0.0, asset.amount)));
                         }
                         assetDao.update(asset);
                     }
@@ -912,9 +918,9 @@ public class FinanceViewModel extends AndroidViewModel {
                         double assetDelta = com.example.budgetapp.util.ExchangeRateManager.convertAmountSync(
                                 getApplication(), prevReimbursed, tx.currencySymbol, asset.currencySymbol);
                         if (asset.type == 0) {
-                            asset.amount -= assetDelta;
+                            adjustAssetAmount(asset, -assetDelta);
                         } else if (asset.type == 1 || asset.type == 2) {
-                            asset.amount += assetDelta;
+                            adjustAssetAmount(asset, assetDelta);
                         }
                         assetDao.update(asset);
                     }
@@ -951,10 +957,10 @@ public class FinanceViewModel extends AndroidViewModel {
             boolean canProcess = false;
             if (asset != null) {
                 if (asset.type == 0 && asset.amount >= renewal.amount) {
-                    asset.amount -= renewal.amount;
+                    adjustAssetAmount(asset, -renewal.amount);
                     canProcess = true;
                 } else if (asset.type == 1 || asset.type == 2) { // 【修改这里】兼容借出
-                    asset.amount += renewal.amount;
+                    adjustAssetAmount(asset, renewal.amount);
                     canProcess = true;
                 }
             }
@@ -1000,17 +1006,17 @@ public class FinanceViewModel extends AndroidViewModel {
 
                 // 1. 处理转出账户余额 (以转出币种的实际扣款金额计算)
                 if (fromAccount.type == 1) {
-                    fromAccount.amount += actualDeduct;
+                    adjustAssetAmount(fromAccount, actualDeduct);
                 } else {
-                    fromAccount.amount -= actualDeduct;
+                    adjustAssetAmount(fromAccount, -(actualDeduct));
                 }
 
                 // 2. 处理转入账户余额 (以转入币种的转换后金额计算)
                 if (toAccount.type == 1) {
-                    toAccount.amount -= convertedAmount;
+                    adjustAssetAmount(toAccount, -(convertedAmount));
                     if (toAccount.amount < 0) toAccount.amount = 0;
                 } else {
-                    toAccount.amount += convertedAmount;
+                    adjustAssetAmount(toAccount, convertedAmount);
                 }
 
                 assetDao.update(fromAccount);
@@ -1044,15 +1050,15 @@ public class FinanceViewModel extends AndroidViewModel {
 
             // 同币种转账
             if (fromAccount.type == 1) {
-                fromAccount.amount += actualDeduct;
+                adjustAssetAmount(fromAccount, actualDeduct);
             } else {
-                fromAccount.amount -= actualDeduct;
+                adjustAssetAmount(fromAccount, -(actualDeduct));
             }
             if (toAccount.type == 1) {
-                toAccount.amount -= amount;
+                adjustAssetAmount(toAccount, -(amount));
                 if (toAccount.amount < 0) toAccount.amount = 0;
             } else {
-                toAccount.amount += amount;
+                adjustAssetAmount(toAccount, amount);
             }
 
             assetDao.update(fromAccount);

@@ -60,29 +60,26 @@ public class HyperIslandActionReceiver extends BroadcastReceiver {
                     if (latest.assetId > 0) {
                         AssetAccount from = assetDao.getAssetByIdSync(latest.assetId);
                         if (from != null) {
-                            from.amount += (latest.amount + Math.max(0d, latest.transferFee));
-                            from.updateTime = System.currentTimeMillis();
-                            assetDao.update(from);
+                            com.example.budgetapp.database.AssetSubItemManager
+                                    .applyDeltaToEndpoint(db, from, latest.assetSubItemId,
+                                            latest.amount + Math.max(0d, latest.transferFee));
                         }
                     }
                     if (latest.targetAssetId > 0) {
                         AssetAccount to = assetDao.getAssetByIdSync(latest.targetAssetId);
                         if (to != null) {
-                            to.amount -= latest.amount;
-                            to.updateTime = System.currentTimeMillis();
-                            assetDao.update(to);
+                            com.example.budgetapp.database.AssetSubItemManager
+                                    .applyDeltaToEndpoint(db, to, latest.targetAssetSubItemId,
+                                            -latest.amount);
                         }
                     }
                 } else if (latest.assetId > 0) {
                     AssetAccount asset = assetDao.getAssetByIdSync(latest.assetId);
                     if (asset != null) {
-                        if (latest.type == 0) {
-                            asset.amount += latest.amount;
-                        } else if (latest.type == 1) {
-                            asset.amount -= latest.amount;
-                        }
-                        asset.updateTime = System.currentTimeMillis();
-                        assetDao.update(asset);
+                        double delta = latest.type == 0 ? latest.amount
+                                : (latest.type == 1 ? -latest.amount : 0d);
+                        com.example.budgetapp.database.AssetSubItemManager
+                                .applyDeltaToEndpoint(db, asset, latest.assetSubItemId, delta);
                     }
                 }
 

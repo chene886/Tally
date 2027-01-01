@@ -330,23 +330,16 @@ object TransactionDedupEngine {
             if (fresh.assetId > 0 && fresh.isSettled) {
                 val acc = assetDao.getAssetByIdSync(fresh.assetId)
                 if (acc != null) {
-                    if (fresh.type == 0) {
-                        // 支出回滚：资产加回，负债（type==1）扣回
-                        if (acc.type == 1) {
-                            acc.amount = maxOf(0.0, acc.amount - fresh.amount)
-                        } else {
-                            acc.amount += fresh.amount
-                        }
-                    } else if (fresh.type == 1) {
-                        // 收入回滚：资产扣回，负债加回
-                        if (acc.type == 1) {
-                            acc.amount += fresh.amount
-                        } else {
-                            acc.amount -= fresh.amount
-                        }
+                    val delta = when {
+                        fresh.type == 0 && acc.type == 1 ->
+                            -minOf(fresh.amount, maxOf(0.0, acc.amount))
+                        fresh.type == 0 -> fresh.amount
+                        fresh.type == 1 && acc.type == 1 -> fresh.amount
+                        fresh.type == 1 -> -fresh.amount
+                        else -> 0.0
                     }
-                    acc.updateTime = System.currentTimeMillis()
-                    assetDao.update(acc)
+                    com.example.budgetapp.database.AssetSubItemManager
+                        .applyDeltaToEndpoint(db, acc, fresh.assetSubItemId, delta)
                 }
             }
         }

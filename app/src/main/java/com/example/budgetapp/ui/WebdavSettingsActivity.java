@@ -158,6 +158,7 @@ public class WebdavSettingsActivity extends AppCompatActivity {
                                     // 1. 清理旧数据
                                     db.transactionDao().deleteAll();
                                     db.goalDao().deleteAll(); // 清理旧目标
+                                    db.assetSubItemDao().deleteAll();
 
                                     // 清理旧资产
                                     java.util.List<com.example.budgetapp.database.AssetAccount> oldAssets = db.assetAccountDao().getAllAssetsSync();
@@ -177,6 +178,10 @@ public class WebdavSettingsActivity extends AppCompatActivity {
                                             db.assetAccountDao().insert(asset);
                                         }
                                     }
+
+                                    // 恢复资产子项（资产 id 不变，恒等映射）
+                                    BackupManager.restoreAssetSubItems(
+                                            getApplicationContext(), data, null);
 
                                     // 恢复新目标
                                     if (data.goals != null && !data.goals.isEmpty()) {

@@ -212,21 +212,15 @@ public class RecurringTransactionManager {
         if (transaction.assetId > 0) {
             AssetAccount asset = db.assetAccountDao().getAssetByIdSync(transaction.assetId);
             if (asset != null) {
+                double delta = 0.0;
                 if (asset.type == 0) {
-                    if (transaction.type == 0) {
-                        asset.amount -= transaction.amount;
-                    } else if (transaction.type == 1) {
-                        asset.amount += transaction.amount;
-                    }
+                    if (transaction.type == 0) delta = -transaction.amount;
+                    else if (transaction.type == 1) delta = transaction.amount;
                 } else if (asset.type == 1 || asset.type == 2) {
-                    if (transaction.type == 0) {
-                        asset.amount += transaction.amount;
-                    } else if (transaction.type == 1) {
-                        asset.amount -= transaction.amount;
-                    }
+                    if (transaction.type == 0) delta = transaction.amount;
+                    else if (transaction.type == 1) delta = -transaction.amount;
                 }
-                asset.updateTime = System.currentTimeMillis();
-                db.assetAccountDao().update(asset);
+                com.example.budgetapp.database.AssetSubItemManager.applyDelta(db, asset, delta);
             }
         }
     }

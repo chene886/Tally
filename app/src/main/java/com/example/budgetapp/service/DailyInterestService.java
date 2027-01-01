@@ -74,8 +74,9 @@ public class DailyInterestService extends BroadcastReceiver {
                 currentPrincipal += dayInterest;
             }
 
-            asset.amount = Math.round(currentPrincipal * 100.0) / 100.0;
-            assetDao.update(asset);
+            double interestDelta = Math.round(currentPrincipal * 100.0) / 100.0 - asset.amount;
+            com.example.budgetapp.database.AssetSubItemManager.applyDelta(
+                    database, asset, interestDelta);
 
             Transaction transaction = new Transaction(
                     System.currentTimeMillis(),

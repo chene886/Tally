@@ -625,10 +625,10 @@ public final class FloatingConfirmWindowHelper {
                                         : 0.0;
                                 tx.assetAmount = baseDelta;
                                 double outDelta = baseDelta + feeDelta;
-                                if (fromAcc.type == 0) fromAcc.amount -= outDelta;
-                                else if (fromAcc.type == 1 || fromAcc.type == 2) fromAcc.amount += outDelta;
-                                fromAcc.updateTime = System.currentTimeMillis();
-                                db.assetAccountDao().update(fromAcc);
+                                double fromDelta = fromAcc.type == 0 ? -outDelta
+                                        : (fromAcc.type == 1 || fromAcc.type == 2) ? outDelta : 0.0;
+                                com.example.budgetapp.database.AssetSubItemManager
+                                        .applyDelta(db, fromAcc, fromDelta);
                             }
                         }
                         if (transferTargetIdFinal > 0 && transferTargetIdFinal != assetId) {
@@ -637,10 +637,11 @@ public final class FloatingConfirmWindowHelper {
                                 double inDelta = com.example.budgetapp.util.ExchangeRateManager.convertAmountSync(
                                         appCtx, finalAmount, tx.currencySymbol, toAcc.currencySymbol);
                                 tx.targetAssetAmount = inDelta;
-                                if (toAcc.type == 0) toAcc.amount += inDelta;
-                                else if (toAcc.type == 1 || toAcc.type == 2) toAcc.amount = Math.max(0.0, toAcc.amount - inDelta);
-                                toAcc.updateTime = System.currentTimeMillis();
-                                db.assetAccountDao().update(toAcc);
+                                double toDelta = toAcc.type == 0 ? inDelta
+                                        : (toAcc.type == 1 || toAcc.type == 2)
+                                        ? -Math.min(inDelta, Math.max(0.0, toAcc.amount)) : 0.0;
+                                com.example.budgetapp.database.AssetSubItemManager
+                                        .applyDelta(db, toAcc, toDelta);
                             }
                         }
                     } else if (assetId > 0) {
@@ -649,15 +650,16 @@ public final class FloatingConfirmWindowHelper {
                             double delta = com.example.budgetapp.util.ExchangeRateManager.convertAmountSync(
                                     appCtx, finalAmount, tx.currencySymbol, acc.currencySymbol);
                             tx.assetAmount = delta;
+                            double signedDelta = 0.0;
                             if (acc.type == 0) {
-                                if (txType == 1) acc.amount += delta;
-                                else if (txType == 0) acc.amount -= delta;
+                                if (txType == 1) signedDelta = delta;
+                                else if (txType == 0) signedDelta = -delta;
                             } else if (acc.type == 1 || acc.type == 2) {
-                                if (txType == 1) acc.amount -= delta;
-                                else if (txType == 0) acc.amount += delta;
+                                if (txType == 1) signedDelta = -delta;
+                                else if (txType == 0) signedDelta = delta;
                             }
-                            acc.updateTime = System.currentTimeMillis();
-                            db.assetAccountDao().update(acc);
+                            com.example.budgetapp.database.AssetSubItemManager
+                                    .applyDelta(db, acc, signedDelta);
                         }
                     }
                     db.transactionDao().insert(tx);

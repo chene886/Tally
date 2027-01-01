@@ -517,44 +517,46 @@ public class XiaoAiBillReceiver extends BroadcastReceiver {
         if (assetId <= 0 || amount <= 0) return;
         AssetAccount account = db.assetAccountDao().getAssetByIdSync(assetId);
         if (account == null) return;
+        double delta = 0;
         if (txType == 0) {
             // 支出：普通资产减少，负债增加
             if (account.type == 1) {
-                account.amount += amount;
+                delta = amount;
             } else {
-                account.amount -= amount;
+                delta = -amount;
             }
         } else if (txType == 1) {
             // 收入：普通资产增加，负债减少
             if (account.type == 1) {
-                account.amount -= amount;
+                delta = -amount;
             } else {
-                account.amount += amount;
+                delta = amount;
             }
         }
-        account.updateTime = System.currentTimeMillis();
-        db.assetAccountDao().update(account);
+        // 有子项时落未分配子项，保证父项=子项之和
+        com.example.budgetapp.database.AssetSubItemManager.applyDelta(db, account, delta);
     }
 
     private void revertAssetBalanceDelta(AppDatabase db, int assetId, int txType, double amount) {
         if (assetId <= 0 || amount <= 0) return;
         AssetAccount account = db.assetAccountDao().getAssetByIdSync(assetId);
         if (account == null) return;
+        double delta = 0;
         if (txType == 0) {
             if (account.type == 1) {
-                account.amount -= amount;
+                delta = -amount;
             } else {
-                account.amount += amount;
+                delta = amount;
             }
         } else if (txType == 1) {
             if (account.type == 1) {
-                account.amount += amount;
+                delta = amount;
             } else {
-                account.amount -= amount;
+                delta = -amount;
             }
         }
-        account.updateTime = System.currentTimeMillis();
-        db.assetAccountDao().update(account);
+        // 有子项时落未分配子项，保证父项=子项之和
+        com.example.budgetapp.database.AssetSubItemManager.applyDelta(db, account, delta);
     }
 
     private long parseSubTitleTime(String subTitle) {
