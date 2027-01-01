@@ -663,6 +663,8 @@ public class BackupManager {
             String key = entry.getKey();
             Object val = entry.getValue();
             if (val == null || isDeviceBoundSecretKey(prefName, key)) continue;
+            // 持仓明细缓存不进备份（同步可重新拉取，避免旧持仓随恢复复活）
+            if ("ths_mcp_accounts_cache".equals(key)) continue;
             if (val instanceof String && com.example.budgetapp.util.SecurePrefsHelper.isEncryptedValue((String) val)) {
                 // 跳过本机 Android Keystore 绑定的密文，避免跨设备恢复后无法解密
                 continue;

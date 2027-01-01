@@ -69,6 +69,8 @@ public final class ThsSecuritiesSync {
     private static final String K_TODAY_PCT = "ths_mcp_today_profit_pct";
     private static final String K_LAST_ERROR = "ths_mcp_last_error";
     private static final String K_DIAGNOSTIC = "ths_mcp_last_diagnostic";
+    private static final String K_ACCOUNTS_CACHE = "ths_mcp_accounts_cache";
+    private static final String K_ACCOUNT_BINDINGS = "ths_mcp_account_bindings";
     private static final long AUTO_SYNC_THROTTLE_MS = 10 * 60 * 1000L;
 
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
@@ -84,6 +86,29 @@ public final class ThsSecuritiesSync {
         public double totalAsset;
         public Double todayProfit;
         public Double todayProfitPct;
+        public Double cash;
+        public List<AccountSnapshot> accounts = new ArrayList<>();
+    }
+
+    public static final class AccountSnapshot {
+        public String key;
+        public String name;
+        public double totalAsset;
+        public Double cash;
+        public Double todayProfit;
+        public List<Position> positions = new ArrayList<>();
+    }
+
+    public static final class Position {
+        public String name;
+        public String code;
+        public Double quantity;
+        public Double price;
+        public Double marketValue;
+        public Double todayProfit;
+        public Double todayPct;
+        public Double profit;
+        public Double costPrice;
     }
 
     private static SharedPreferences prefs(Context ctx) {
@@ -101,6 +126,11 @@ public final class ThsSecuritiesSync {
 
     public static String lastError(Context ctx) {
         return prefs(ctx).getString(K_LAST_ERROR, "");
+    }
+
+    /** 持仓明细本地缓存 JSON（随同步更新，离线可看；结构见 cacheAccounts）。 */
+    public static String cachedAccountsJson(Context ctx) {
+        return prefs(ctx).getString(K_ACCOUNTS_CACHE, "");
     }
 
     /** 同步失败时的诊断信息（工具列表 + 响应结构骨架，数值已打码），成功后清空。 */
@@ -338,7 +368,16 @@ public final class ThsSecuritiesSync {
                 }
                 Snapshot snap = parseSnapshot(result);
                 if (snap != null) {
-                    prefs(ctx).edit().remove(K_DIAGNOSTIC).apply();
+                    boolean hasPositions = false;
+                    for (AccountSnapshot a : snap.accounts) {
+                        if (!a.positions.isEmpty()) { hasPositions = true; break; }
+                    }
+                    if (hasPositions) {
+                        prefs(ctx).edit().remove(K_DIAGNOSTIC).apply();
+                    } else {
+                        diag.append("\n注意：已解析总资产，但未找到持仓明细数组，MCP 可能只返回汇总。\n");
+                        saveDiagnostic(ctx, diag.toString());
+                    }
                     writeToBoundAsset(ctx, snap);
                     return snap;
                 }
@@ -422,26 +461,60 @@ public final class ThsSecuritiesSync {
 
     private static void writeToBoundAsset(Context ctx, Snapshot snap) {
         AppDatabase db = AppDatabase.getDatabase(ctx);
-        int boundId = boundAssetId(ctx);
-        AssetAccount target = null;
         List<AssetAccount> all = db.assetAccountDao().getAllAssetsSync();
-        if (all != null) {
+        if (all == null) all = new ArrayList<>();
+        JSONObject bindings = readBindings(ctx);
+
+        if (snap.accounts.isEmpty()) {
+            AccountSnapshot single = new AccountSnapshot();
+            single.key = "default";
+            single.name = "证券账户";
+            single.totalAsset = snap.totalAsset;
+            single.cash = snap.cash;
+            single.todayProfit = snap.todayProfit;
+            snap.accounts.add(single);
+        }
+
+        for (AccountSnapshot account : snap.accounts) {
+            int assetId = bindings.optInt(account.key, 0);
+            AssetAccount target = null;
             for (AssetAccount a : all) {
-                if (a.id == boundId) { target = a; break; }
+                if (a.id == assetId) { target = a; break; }
             }
+            if (target == null && snap.accounts.size() == 1) {
+                int boundId = boundAssetId(ctx);
+                for (AssetAccount a : all) {
+                    if (a.id == boundId) { target = a; break; }
+                }
+            }
+            if (target == null) {
+                for (AssetAccount a : all) {
+                    if (account.name != null && account.name.equals(a.name)) { target = a; break; }
+                }
+            }
+            if (target == null) {
+                target = new AssetAccount(
+                        account.name != null && !account.name.isEmpty() ? account.name : "证券账户",
+                        account.totalAsset, 0);
+                target.assetCategory = "";
+                db.assetAccountDao().insert(target);
+                AssetAccount inserted = db.assetAccountDao()
+                        .getAssetByNameAndType(target.name, 0);
+                if (inserted != null) target.id = inserted.id;
+                all.add(target);
+            } else {
+                target.amount = account.totalAsset;
+                target.updateTime = System.currentTimeMillis();
+                db.assetAccountDao().update(target);
+            }
+            try {
+                bindings.put(account.key, target.id);
+            } catch (Exception ignored) {}
+            if (snap.accounts.size() == 1) setBoundAssetId(ctx, target.id);
         }
-        if (target == null) {
-            target = new AssetAccount("证券账户", snap.totalAsset, 0);
-            target.assetCategory = "";
-            db.assetAccountDao().insert(target);
-            AssetAccount inserted = db.assetAccountDao().getAssetByNameAndType("证券账户", 0);
-            if (inserted != null) target.id = inserted.id;
-            setBoundAssetId(ctx, target.id);
-        } else {
-            target.amount = snap.totalAsset;
-            target.updateTime = System.currentTimeMillis();
-            db.assetAccountDao().update(target);
-        }
+        prefs(ctx).edit().putString(K_ACCOUNT_BINDINGS, bindings.toString()).apply();
+        cacheAccounts(ctx, snap, bindings);
+
         SharedPreferences.Editor ed = prefs(ctx).edit()
                 .putLong(K_LAST_SYNC, System.currentTimeMillis())
                 .remove(K_LAST_ERROR);
@@ -456,6 +529,51 @@ public final class ThsSecuritiesSync {
             ed.remove(K_TODAY_PCT);
         }
         ed.apply();
+    }
+
+    private static JSONObject readBindings(Context ctx) {
+        try {
+            String raw = prefs(ctx).getString(K_ACCOUNT_BINDINGS, "");
+            return raw == null || raw.isEmpty() ? new JSONObject() : new JSONObject(raw);
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+
+    /** 持仓缓存：{syncTime, accounts:[{key,name,totalAsset,cash,todayProfit,assetId,positions:[...]}]} */
+    private static void cacheAccounts(Context ctx, Snapshot snap, JSONObject bindings) {
+        try {
+            JSONObject root = new JSONObject();
+            root.put("syncTime", System.currentTimeMillis());
+            JSONArray arr = new JSONArray();
+            for (AccountSnapshot a : snap.accounts) {
+                JSONObject o = new JSONObject();
+                o.put("key", a.key);
+                o.put("name", a.name != null ? a.name : "证券账户");
+                o.put("totalAsset", a.totalAsset);
+                if (a.cash != null) o.put("cash", a.cash.doubleValue());
+                if (a.todayProfit != null) o.put("todayProfit", a.todayProfit.doubleValue());
+                o.put("assetId", bindings.optInt(a.key, 0));
+                JSONArray ps = new JSONArray();
+                for (Position pos : a.positions) {
+                    JSONObject po = new JSONObject();
+                    po.put("name", pos.name != null ? pos.name : "");
+                    po.put("code", pos.code != null ? pos.code : "");
+                    if (pos.quantity != null) po.put("quantity", pos.quantity.doubleValue());
+                    if (pos.price != null) po.put("price", pos.price.doubleValue());
+                    if (pos.marketValue != null) po.put("marketValue", pos.marketValue.doubleValue());
+                    if (pos.todayProfit != null) po.put("todayProfit", pos.todayProfit.doubleValue());
+                    if (pos.todayPct != null) po.put("todayPct", pos.todayPct.doubleValue());
+                    if (pos.profit != null) po.put("profit", pos.profit.doubleValue());
+                    if (pos.costPrice != null) po.put("costPrice", pos.costPrice.doubleValue());
+                    ps.put(po);
+                }
+                o.put("positions", ps);
+                arr.put(o);
+            }
+            root.put("accounts", arr);
+            prefs(ctx).edit().putString(K_ACCOUNTS_CACHE, root.toString()).apply();
+        } catch (Exception ignored) {}
     }
 
     // ---------- MCP 极简客户端 ----------
@@ -678,6 +796,8 @@ public final class ThsSecuritiesSync {
 
         Snapshot snap = new Snapshot();
         snap.totalAsset = total;
+        snap.cash = pickTotal(roots, CASH_KEYS);
+        snap.accounts = parseAccounts(roots, total);
         snap.todayProfit = pickTotal(roots, TODAY_PROFIT_KEYS);
         if (snap.todayProfit == null) snap.todayProfit = regexByLabel(plainTexts,
                 new String[]{"今日盈亏", "当日盈亏", "今日收益", "当日收益", "今日涨跌"});
@@ -817,6 +937,177 @@ public final class ThsSecuritiesSync {
             }
         }
         return false;
+    }
+
+    // ---------- 持仓明细解析 ----------
+
+    private static final String[] POS_NAME_KEYS = {
+            "stockname", "securityname", "name", "股票名称", "证券名称", "名称"};
+    private static final String[] POS_CODE_KEYS = {
+            "stockcode", "securitycode", "code", "symbol", "股票代码", "证券代码", "代码"};
+    private static final String[] POS_QTY_KEYS = {
+            "holdquantity", "holdingquantity", "quantity", "shares", "currentamount",
+            "holdamount", "volume", "持仓数量", "持仓股数", "股数", "数量"};
+    private static final String[] POS_PRICE_KEYS = {
+            "currentprice", "lastprice", "nowprice", "price", "现价", "最新价", "当前价"};
+    private static final String[] POS_MV_KEYS = {
+            "marketvalue", "holdingmarketvalue", "value", "市值", "持仓市值"};
+    private static final String[] POS_PROFIT_KEYS = {
+            "floatprofit", "profitloss", "holdingprofit", "profit",
+            "持仓盈亏", "浮动盈亏", "累计盈亏", "盈亏"};
+    private static final String[] POS_COST_KEYS = {
+            "costprice", "avgcost", "成本价", "持仓成本"};
+    private static final String[] ACCOUNT_NAME_KEYS = {
+            "accountname", "ledgername", "brokername", "账户名称", "账本名称", "券商", "name"};
+    private static final String[] ACCOUNT_ID_KEYS = {
+            "accountid", "ledgerid", "accountno", "账户id", "账本id", "id"};
+
+    /**
+     * 找持仓数组并按父对象分组为账户。数组元素需同时像股票
+     * （有名称/代码，且有市值或数量+现价）才认定，避免误认流水/自选列表。
+     */
+    static List<AccountSnapshot> parseAccounts(List<Object> roots, double fallbackTotal) {
+        List<AccountSnapshot> accounts = new ArrayList<>();
+        java.util.Set<String> seenArrays = new java.util.HashSet<>();
+        for (Object root : roots) {
+            findPositionArrays(root, null, accounts, seenArrays, 0);
+        }
+        if (accounts.isEmpty()) return accounts;
+        // 单账户且总额与汇总不一致时以汇总为准（汇总通常含现金）
+        if (accounts.size() == 1) {
+            AccountSnapshot a = accounts.get(0);
+            if (a.totalAsset <= 0) a.totalAsset = fallbackTotal;
+            if (a.name == null || a.name.isEmpty()) a.name = "证券账户";
+            if (a.key == null || a.key.isEmpty()) a.key = "default";
+        }
+        for (int i = 0; i < accounts.size(); i++) {
+            AccountSnapshot a = accounts.get(i);
+            if (a.key == null || a.key.isEmpty()) {
+                a.key = a.name != null && !a.name.isEmpty() ? a.name : "account-" + i;
+            }
+            if (a.name == null || a.name.isEmpty()) a.name = "证券账户" + (i + 1);
+            if (a.totalAsset <= 0) {
+                double sum = a.cash != null ? a.cash : 0;
+                for (Position pos : a.positions) {
+                    if (pos.marketValue != null) sum += pos.marketValue;
+                }
+                a.totalAsset = sum;
+            }
+            // 按市值降序
+            a.positions.sort((x, y) -> Double.compare(
+                    y.marketValue != null ? y.marketValue : 0,
+                    x.marketValue != null ? x.marketValue : 0));
+        }
+        return accounts;
+    }
+
+    private static void findPositionArrays(Object node, JSONObject parent,
+                                           List<AccountSnapshot> accounts,
+                                           java.util.Set<String> seenArrays, int depth) {
+        if (node == null || depth > 8) return;
+        if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            List<Position> positions = new ArrayList<>();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject item = arr.optJSONObject(i);
+                if (item == null) continue;
+                Position pos = parsePosition(item);
+                if (pos != null) positions.add(pos);
+            }
+            if (!positions.isEmpty() && positions.size() >= Math.max(1, arr.length() / 2)) {
+                String fingerprint = positions.size() + ":"
+                        + (positions.get(0).code != null ? positions.get(0).code : positions.get(0).name);
+                if (seenArrays.add(fingerprint)) {
+                    AccountSnapshot account = new AccountSnapshot();
+                    account.positions = positions;
+                    if (parent != null) {
+                        account.name = stringByKeys(parent, ACCOUNT_NAME_KEYS);
+                        account.key = stringByKeys(parent, ACCOUNT_ID_KEYS);
+                        Double t = directValue(parent, TOTAL_KEYS);
+                        if (t != null) account.totalAsset = t;
+                        account.cash = directValue(parent, CASH_KEYS);
+                        account.todayProfit = directValue(parent, TODAY_PROFIT_KEYS);
+                    }
+                    accounts.add(account);
+                }
+                return;
+            }
+            for (int i = 0; i < arr.length(); i++) {
+                findPositionArrays(arr.opt(i), parent, accounts, seenArrays, depth + 1);
+            }
+        } else if (node instanceof JSONObject) {
+            JSONObject obj = (JSONObject) node;
+            Iterator<String> it = obj.keys();
+            while (it.hasNext()) {
+                Object v = obj.opt(it.next());
+                if (v instanceof JSONArray || v instanceof JSONObject) {
+                    findPositionArrays(v, obj, accounts, seenArrays, depth + 1);
+                } else if (v instanceof String) {
+                    String t = ((String) v).trim();
+                    if (t.startsWith("{") || t.startsWith("[")) {
+                        try {
+                            findPositionArrays(
+                                    t.startsWith("{") ? new JSONObject(t) : new JSONArray(t),
+                                    obj, accounts, seenArrays, depth + 1);
+                        } catch (Exception ignored) {}
+                    }
+                }
+            }
+        }
+    }
+
+    private static Position parsePosition(JSONObject item) {
+        String name = stringByKeys(item, POS_NAME_KEYS);
+        String code = stringByKeys(item, POS_CODE_KEYS);
+        Double mv = directValue(item, POS_MV_KEYS);
+        Double qty = directValue(item, POS_QTY_KEYS);
+        Double price = directValue(item, POS_PRICE_KEYS);
+        if (mv == null && qty != null && price != null) mv = qty * price;
+        boolean looksLikeStock = (name != null || code != null)
+                && (mv != null || (qty != null && price != null));
+        if (!looksLikeStock) return null;
+        Position pos = new Position();
+        pos.name = name;
+        pos.code = code;
+        pos.quantity = qty;
+        pos.price = price;
+        pos.marketValue = mv;
+        pos.todayProfit = directValue(item, TODAY_PROFIT_KEYS);
+        pos.todayPct = directValue(item, TODAY_PCT_KEYS);
+        if (pos.todayPct == null) {
+            pos.todayPct = directValue(item, new String[]{
+                    "changerate", "riserate", "changepercent", "涨跌幅", "涨幅"});
+        }
+        pos.profit = directValue(item, POS_PROFIT_KEYS);
+        pos.costPrice = directValue(item, POS_COST_KEYS);
+        return pos;
+    }
+
+    private static String stringByKeys(JSONObject obj, String[] keys) {
+        Iterator<String> it = obj.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            if (keyMatches(k, keys)) {
+                Object v = obj.opt(k);
+                if (v != null && v != JSONObject.NULL) {
+                    String str = String.valueOf(v).trim();
+                    if (!str.isEmpty()) return str;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Double directValue(JSONObject obj, String[] keys) {
+        Iterator<String> it = obj.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            if (keyMatches(k, keys)) {
+                Double d = toDouble(obj.opt(k));
+                if (d != null) return d;
+            }
+        }
+        return null;
     }
 
     private static Double regexTotal(List<String> texts) {
