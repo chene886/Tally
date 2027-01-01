@@ -42,8 +42,9 @@ import java.util.concurrent.Executors;
  * SecurePrefsHelper（Android Keystore AES-256-GCM）加密存储，绝不明文；
  * 备份导出会自动跳过 ENC_V1: 密文，Token 不会进备份包。
  *
- * 同步通过极简 JSON-RPC over HTTP 调用 MCP：initialize → tools/list → tools/call，
- * 按工具名/描述启发式挑选账户总览类工具，再从返回 JSON 中解析总资产与今日涨跌。
+ * 同步通过极简 JSON-RPC over HTTP 调用 MCP：initialize → promptAccountSelection
+ * 拿账户列表 → 逐账户 queryStockPosition/queryFundAccount 解析总资产与持仓，
+ * 今日涨跌缺失时 queryDayProfitSummary 补充。
  * 解析不到总资产时报错并保留旧金额，绝不清零、绝不编造。
  */
 public final class ThsSecuritiesSync {
@@ -324,80 +325,357 @@ public final class ThsSecuritiesSync {
         syncNow(ctx, (ok, message) -> { /* 自动同步失败静默保留旧金额，错误记在设置页 */ });
     }
 
+    /** promptAccountSelection 返回的一个账户引用。 */
+    private static final class AccountRef {
+        String group;      // fund_key / rzrq_fund_key / manual_id / fund_id / cust_id
+        String id;
+        String name;
+        String param;
+    }
+
+    /**
+     * 正规调用流程（2027-01-01 用户诊断实测确认）：
+     * 1) promptAccountSelection(scope="") 拿账户列表（fund_key 等五组）；
+     * 2) 股票账户把账户 param（失败再试 id）作为 fundKey/rzrqFundKey/manualId
+     *    调 queryStockPosition；基金账户 fund_id→fundId、cust_id→custId
+     *    调 queryFundAccount；每个账户单独调用、单独绑定资产项；
+     * 3) 今日涨跌缺失时用 queryDayProfitSummary(date=今天) 补。
+     * 不再遍历全部工具空参试探。诊断只记录实际调用与响应骨架（数值打码）。
+     */
     private static Snapshot syncInternal(Context ctx) throws Exception {
         String access = validAccessToken(ctx);
         McpSession session = new McpSession(access);
         session.initialize();
-        JSONArray tools = session.listTools();
         StringBuilder diag = new StringBuilder();
-        diag.append("tools/list 共 ").append(tools.length()).append(" 个工具:\n");
-        for (int i = 0; i < tools.length(); i++) {
-            JSONObject t = tools.optJSONObject(i);
-            if (t == null) continue;
-            diag.append("- ").append(t.optString("name"));
-            String desc = t.optString("description", "");
-            if (!desc.isEmpty()) diag.append("：").append(abbreviate(desc, 80));
-            JSONObject schema = t.optJSONObject("inputSchema");
-            if (schema != null) {
-                diag.append(" | 参数: ").append(skeleton(schema, 0));
+        try {
+            JSONArray tools = session.listTools();
+            diag.append("tools/list 共 ").append(tools.length()).append(" 个工具: ");
+            for (int i = 0; i < tools.length(); i++) {
+                JSONObject t = tools.optJSONObject(i);
+                if (t != null) diag.append(t.optString("name")).append(" ");
             }
             diag.append("\n");
+        } catch (Exception e) {
+            diag.append("tools/list 失败（继续按已知工具名调用）: ").append(msg(e)).append("\n");
         }
-        if (tools.length() == 0) {
+
+        // 1) 账户列表
+        List<AccountRef> refs;
+        try {
+            JSONObject args = new JSONObject().put("scope", "");
+            JSONObject result = session.callTool("promptAccountSelection", args);
+            diagCall(diag, "promptAccountSelection", "scope=\"\"", result);
+            String err = toolErrorText(result);
+            if (err != null) throw new Exception(err);
+            refs = parseAccountRefs(result);
+        } catch (Exception e) {
             saveDiagnostic(ctx, diag.toString());
-            throw new Exception("同花顺 MCP 未返回任何工具（tools/list 为空），请稍后重试或重新连接");
+            throw new Exception("获取投资账本账户列表失败：" + msg(e)
+                    + "。诊断信息已生成，可在设置页复制发回定位");
         }
-        List<JSONObject> candidates = pickCandidateTools(tools);
-        int callErrors = 0;
-        int parsedNone = 0;
-        String firstCallError = null;
-        for (JSONObject tool : candidates) {
-            String name = tool.optString("name");
+        if (refs.isEmpty()) {
+            saveDiagnostic(ctx, diag.toString());
+            throw new Exception("投资账本未返回任何账户，请确认已在同花顺投资账本同步券商账户；"
+                    + "诊断信息已生成，可在设置页复制发回定位");
+        }
+        diag.append("账户列表: ");
+        for (AccountRef r : refs) diag.append(r.group).append("×1 ");
+        diag.append("\n");
+
+        // 2) 逐账户查询
+        Snapshot snap = new Snapshot();
+        List<String> failures = new ArrayList<>();
+        for (AccountRef ref : refs) {
             try {
-                JSONObject args = defaultArgs(tool);
-                JSONObject result = session.callTool(name, args);
-                diag.append("\n调用工具: ").append(name)
-                        .append(" 参数键: ").append(args.names())
-                        .append("\n响应骨架: ").append(skeleton(result, 0)).append("\n");
-                if (result.optBoolean("isError", false)) {
-                    callErrors++;
-                    String errText = extractContentText(result);
-                    diag.append("工具返回 isError: ").append(abbreviate(errText, 200)).append("\n");
-                    if (firstCallError == null) firstCallError = name + "：" + abbreviate(errText, 120);
-                    continue;
+                AccountSnapshot account = queryAccount(session, ref, diag);
+                if (account == null) {
+                    failures.add(refLabel(ref) + "：响应未解析出总资产");
+                } else {
+                    snap.accounts.add(account);
                 }
-                Snapshot snap = parseSnapshot(result);
-                if (snap != null) {
-                    boolean hasPositions = false;
-                    for (AccountSnapshot a : snap.accounts) {
-                        if (!a.positions.isEmpty()) { hasPositions = true; break; }
-                    }
-                    if (hasPositions) {
-                        prefs(ctx).edit().remove(K_DIAGNOSTIC).apply();
-                    } else {
-                        diag.append("\n注意：已解析总资产，但未找到持仓明细数组，MCP 可能只返回汇总。\n");
-                        saveDiagnostic(ctx, diag.toString());
-                    }
-                    writeToBoundAsset(ctx, snap);
-                    return snap;
-                }
-                parsedNone++;
-                diag.append("该工具响应未解析出总资产\n");
             } catch (Exception e) {
-                callErrors++;
-                diag.append("\n调用工具: ").append(name).append(" 报错: ")
-                        .append(abbreviate(msg(e), 200)).append("\n");
-                if (firstCallError == null) firstCallError = name + "：" + abbreviate(msg(e), 120);
+                failures.add(refLabel(ref) + "：" + abbreviate(msg(e), 120));
             }
         }
-        saveDiagnostic(ctx, diag.toString());
-        if (parsedNone == 0 && callErrors > 0) {
-            throw new Exception("同花顺 MCP 工具调用全部报错（共 " + callErrors + " 个），首个错误："
-                    + firstCallError + "。诊断信息已生成，可在设置页复制发回定位");
+        if (snap.accounts.isEmpty()) {
+            saveDiagnostic(ctx, diag.toString());
+            throw new Exception("已获取 " + refs.size() + " 个账户但全部同步失败："
+                    + String.join("；", failures)
+                    + "。诊断信息已生成，可在设置页复制发回定位");
         }
-        throw new Exception("已调用 " + candidates.size() + " 个工具但未能解析出总资产"
-                + (callErrors > 0 ? "（其中 " + callErrors + " 个报错）" : "")
-                + "。诊断信息已生成，可在设置页复制发回定位");
+
+        // 3) 今日涨跌补充（股票账户缺失时）
+        fillTodayProfit(session, refs, snap, diag);
+
+        double total = 0;
+        Double todaySum = null;
+        boolean anyPositions = false;
+        for (AccountSnapshot a : snap.accounts) {
+            total += a.totalAsset;
+            if (a.todayProfit != null) {
+                todaySum = (todaySum != null ? todaySum : 0) + a.todayProfit;
+            }
+            if (!a.positions.isEmpty()) anyPositions = true;
+        }
+        snap.totalAsset = total;
+        snap.todayProfit = todaySum;
+        if (todaySum != null && total - todaySum > 0) {
+            snap.todayProfitPct = todaySum / (total - todaySum) * 100.0;
+        }
+
+        if (failures.isEmpty() && anyPositions) {
+            prefs(ctx).edit().remove(K_DIAGNOSTIC).apply();
+        } else {
+            if (!anyPositions) diag.append("\n注意：已解析总资产，但未找到持仓明细。\n");
+            if (!failures.isEmpty()) {
+                diag.append("\n部分账户失败: ").append(String.join("；", failures)).append("\n");
+            }
+            saveDiagnostic(ctx, diag.toString());
+        }
+        writeToBoundAsset(ctx, snap);
+        if (!failures.isEmpty()) {
+            setError(ctx, "部分账户同步失败：" + String.join("；", failures));
+        }
+        return snap;
+    }
+
+    private static String refLabel(AccountRef ref) {
+        return ref.name != null && !ref.name.isEmpty() ? ref.name : ref.group;
+    }
+
+    private static void diagCall(StringBuilder diag, String tool, String argsDesc,
+                                 JSONObject result) {
+        diag.append("\n调用工具: ").append(tool).append(" 参数: ").append(argsDesc)
+                .append("\n响应骨架: ").append(skeleton(result, 0)).append("\n");
+        String err = toolErrorText(result);
+        if (err != null) diag.append("工具错误: ").append(abbreviate(err, 200)).append("\n");
+    }
+
+    /**
+     * 工具级错误文本：isError、或 content JSON 里的 error_code/error_msg，
+     * 无错误返回 null。message 字段（基金空结果提示）不当错误。
+     */
+    private static String toolErrorText(JSONObject result) {
+        if (result == null) return "无响应";
+        List<Object> roots = new ArrayList<>();
+        List<String> texts = new ArrayList<>();
+        collectRoots(result, roots, texts, 0);
+        for (Object root : roots) {
+            if (root instanceof JSONObject) {
+                JSONObject obj = (JSONObject) root;
+                String code = obj.optString("error_code", "");
+                String errMsg = obj.optString("error_msg", "");
+                if (!errMsg.isEmpty() && !"0".equals(code)) {
+                    return errMsg + (code.isEmpty() ? "" : "（error_code=" + code + "）");
+                }
+            }
+        }
+        if (result.optBoolean("isError", false)) {
+            String text = extractContentText(result);
+            return text.isEmpty() ? "工具返回 isError" : text;
+        }
+        return null;
+    }
+
+    /** 解析 promptAccountSelection：{fund_key:[{id,name,param,lastSyncTime}], ...} */
+    private static List<AccountRef> parseAccountRefs(JSONObject result) {
+        String[] groups = {"fund_key", "rzrq_fund_key", "manual_id", "fund_id", "cust_id"};
+        List<AccountRef> refs = new ArrayList<>();
+        List<Object> roots = new ArrayList<>();
+        List<String> texts = new ArrayList<>();
+        collectRoots(result, roots, texts, 0);
+        for (Object root : roots) {
+            if (!(root instanceof JSONObject)) continue;
+            JSONObject obj = (JSONObject) root;
+            boolean hasGroup = false;
+            for (String g : groups) if (obj.has(g)) { hasGroup = true; break; }
+            if (!hasGroup) continue;
+            for (String group : groups) {
+                JSONArray arr = obj.optJSONArray(group);
+                if (arr == null) continue;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject item = arr.optJSONObject(i);
+                    if (item == null) continue;
+                    AccountRef ref = new AccountRef();
+                    ref.group = group;
+                    ref.id = item.optString("id", "");
+                    ref.name = item.optString("name", "");
+                    ref.param = item.optString("param", "");
+                    if (ref.id.isEmpty() && ref.param.isEmpty()) continue;
+                    refs.add(ref);
+                }
+            }
+            if (!refs.isEmpty()) break;
+        }
+        return refs;
+    }
+
+    /** 单账户查询：先用 param 作为账户参数，失败/解析不到再用 id 重试。 */
+    private static AccountSnapshot queryAccount(McpSession session, AccountRef ref,
+                                                StringBuilder diag) throws Exception {
+        boolean isFund = "fund_id".equals(ref.group) || "cust_id".equals(ref.group);
+        String tool = isFund ? "queryFundAccount" : "queryStockPosition";
+        List<String[]> attempts = new ArrayList<>(); // {字段名, 值}
+        if (ref.param != null && !ref.param.isEmpty()) attempts.add(new String[]{"param", ref.param});
+        if (ref.id != null && !ref.id.isEmpty() && !ref.id.equals(ref.param)) {
+            attempts.add(new String[]{"id", ref.id});
+        }
+        Exception lastError = null;
+        for (String[] attempt : attempts) {
+            JSONObject args = new JSONObject();
+            if (isFund) {
+                args.put("fundId", "fund_id".equals(ref.group) ? attempt[1] : "");
+                args.put("custId", "cust_id".equals(ref.group) ? attempt[1] : "");
+            } else {
+                args.put("fundKey", "fund_key".equals(ref.group) ? attempt[1] : "");
+                args.put("rzrqFundKey", "rzrq_fund_key".equals(ref.group) ? attempt[1] : "");
+                args.put("manualId", "manual_id".equals(ref.group) ? attempt[1] : "");
+            }
+            try {
+                JSONObject result = session.callTool(tool, args);
+                diagCall(diag, tool, ref.group + "←" + attempt[0], result);
+                String err = toolErrorText(result);
+                if (err != null) {
+                    lastError = new Exception(err);
+                    continue;
+                }
+                AccountSnapshot account = parseAccountResponse(result, ref);
+                if (account != null) return account;
+                diag.append("该响应未解析出总资产\n");
+            } catch (Exception e) {
+                diag.append("\n调用工具: ").append(tool).append(" 报错: ")
+                        .append(abbreviate(msg(e), 200)).append("\n");
+                lastError = e;
+            }
+        }
+        if (lastError != null) throw lastError;
+        return null;
+    }
+
+    /**
+     * 解析单账户响应（股票持仓汇总 / 基金 account+funds）：
+     * 总资产优先汇总字段，缺失时持仓市值+闲置资金求和；都不行返回 null。
+     */
+    private static AccountSnapshot parseAccountResponse(JSONObject result, AccountRef ref) {
+        Snapshot parsed = parseSnapshot(result);
+        List<Object> roots = new ArrayList<>();
+        List<String> texts = new ArrayList<>();
+        collectRoots(normalizeTables(result), roots, texts, 0);
+        List<AccountSnapshot> fromPositions = parseAccounts(roots, 0);
+
+        AccountSnapshot account = new AccountSnapshot();
+        account.key = ref.group + ":" + (ref.id != null && !ref.id.isEmpty() ? ref.id : ref.param);
+        account.name = ref.name != null && !ref.name.isEmpty() ? ref.name
+                : ("fund_id".equals(ref.group) || "cust_id".equals(ref.group)
+                        ? "基金账户" : "证券账户");
+        if (!fromPositions.isEmpty()) {
+            // 多组持仓时取市值合计最大的一组（其余多为重复/子集）
+            AccountSnapshot best = fromPositions.get(0);
+            for (AccountSnapshot a : fromPositions) {
+                if (positionSum(a) > positionSum(best)) best = a;
+            }
+            account.positions = best.positions;
+            account.cash = best.cash;
+            account.todayProfit = best.todayProfit;
+            if (best.totalAsset > 0) account.totalAsset = best.totalAsset;
+        }
+        if (parsed != null) {
+            if (parsed.totalAsset > 0) account.totalAsset = parsed.totalAsset;
+            if (account.cash == null) account.cash = parsed.cash;
+            if (account.todayProfit == null) account.todayProfit = parsed.todayProfit;
+            if (account.positions.isEmpty() && !parsed.accounts.isEmpty()) {
+                account.positions = parsed.accounts.get(0).positions;
+            }
+        }
+        if (account.cash == null) account.cash = pickTotal(roots, CASH_KEYS);
+        if (account.todayProfit == null) {
+            Double sum = null;
+            for (Position pos : account.positions) {
+                if (pos.todayProfit != null) sum = (sum != null ? sum : 0) + pos.todayProfit;
+            }
+            account.todayProfit = sum != null ? sum : pickTotal(roots, TODAY_PROFIT_KEYS);
+        }
+        if (account.totalAsset <= 0 && !account.positions.isEmpty()) {
+            account.totalAsset = positionSum(account)
+                    + (account.cash != null && account.cash > 0 ? account.cash : 0);
+        }
+        return account.totalAsset > 0 ? account : null;
+    }
+
+    private static double positionSum(AccountSnapshot account) {
+        double sum = 0;
+        for (Position pos : account.positions) {
+            if (pos.marketValue != null) sum += pos.marketValue;
+        }
+        return sum;
+    }
+
+    /**
+     * 今日涨跌补充：queryDayProfitSummary(date=今天) 逐品种盈亏，
+     * 按代码/名称回填持仓今日盈亏，账户今日盈亏取汇总或逐品种求和。
+     * 拿不到就保留原值（可能为 null），不编造。
+     */
+    private static void fillTodayProfit(McpSession session, List<AccountRef> refs,
+                                        Snapshot snap, StringBuilder diag) {
+        boolean need = false;
+        for (AccountSnapshot a : snap.accounts) if (a.todayProfit == null) need = true;
+        if (!need) return;
+        try {
+            String today = new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.CHINA)
+                    .format(new java.util.Date());
+            JSONObject args = new JSONObject();
+            args.put("date", today);
+            args.put("fundKey", joinRefs(refs, "fund_key"));
+            args.put("rzrqFundKey", joinRefs(refs, "rzrq_fund_key"));
+            args.put("manualId", joinRefs(refs, "manual_id"));
+            args.put("fundId", joinRefs(refs, "fund_id"));
+            args.put("custId", joinRefs(refs, "cust_id"));
+            JSONObject result = session.callTool("queryDayProfitSummary", args);
+            diagCall(diag, "queryDayProfitSummary", "date=今天", result);
+            if (toolErrorText(result) != null) return;
+            List<Object> roots = new ArrayList<>();
+            List<String> texts = new ArrayList<>();
+            collectRoots(normalizeTables(result), roots, texts, 0);
+            List<AccountSnapshot> daily = parseAccounts(roots, 0);
+            for (AccountSnapshot account : snap.accounts) {
+                if (account.todayProfit != null) continue;
+                Double sum = null;
+                for (AccountSnapshot d : daily) {
+                    for (Position dp : d.positions) {
+                        if (dp.todayProfit == null && dp.profit == null) continue;
+                        double value = dp.todayProfit != null ? dp.todayProfit : dp.profit;
+                        for (Position pos : account.positions) {
+                            boolean same = (dp.code != null && dp.code.equals(pos.code))
+                                    || (dp.name != null && dp.name.equals(pos.name));
+                            if (same && pos.todayProfit == null) {
+                                pos.todayProfit = value;
+                                sum = (sum != null ? sum : 0) + value;
+                            }
+                        }
+                    }
+                }
+                if (sum != null) account.todayProfit = sum;
+            }
+            if (snap.accounts.size() == 1 && snap.accounts.get(0).todayProfit == null) {
+                snap.accounts.get(0).todayProfit = pickTotal(roots, TODAY_PROFIT_KEYS);
+            }
+        } catch (Exception e) {
+            diag.append("\nqueryDayProfitSummary 失败（忽略）: ")
+                    .append(abbreviate(msg(e), 160)).append("\n");
+        }
+    }
+
+    /** 同组多账户 ID 逗号拼接（参数为 string）。 */
+    private static String joinRefs(List<AccountRef> refs, String group) {
+        StringBuilder sb = new StringBuilder();
+        for (AccountRef ref : refs) {
+            if (!group.equals(ref.group)) continue;
+            String value = ref.param != null && !ref.param.isEmpty() ? ref.param : ref.id;
+            if (value == null || value.isEmpty()) continue;
+            if (sb.length() > 0) sb.append(",");
+            sb.append(value);
+        }
+        return sb.toString();
     }
 
     private static void saveDiagnostic(Context ctx, String diag) {
@@ -432,7 +710,19 @@ public final class ThsSecuritiesSync {
                 String k = it.next();
                 if (!first) sb.append(", ");
                 first = false;
-                sb.append(k).append(": ").append(skeleton(obj.opt(k), depth + 1));
+                if ("columns".equals(k) && obj.opt(k) instanceof JSONArray) {
+                    JSONArray cols = (JSONArray) obj.opt(k);
+                    StringBuilder cb = new StringBuilder("[");
+                    for (int i = 0; i < cols.length() && i < 30; i++) {
+                        if (i > 0) cb.append(", ");
+                        Object col = cols.opt(i);
+                        cb.append(col instanceof JSONObject
+                                ? skeleton(col, depth + 1) : String.valueOf(col));
+                    }
+                    sb.append(k).append(": ").append(cb.append("]"));
+                } else {
+                    sb.append(k).append(": ").append(skeleton(obj.opt(k), depth + 1));
+                }
                 if (sb.length() > 3000) { sb.append(", …"); break; }
             }
             return sb.append("}").toString();
@@ -649,107 +939,85 @@ public final class ThsSecuritiesSync {
         throw new Exception("无法解析 MCP 响应");
     }
 
-    /** 全部工具按相关性打分排序后依次尝试（只读 scope，逐个试无副作用）。 */
-    private static List<JSONObject> pickCandidateTools(JSONArray tools) {
-        String[][] weighted = {
-                {"overview", "5"}, {"总览", "5"}, {"summary", "4"}, {"汇总", "4"},
-                {"totalasset", "5"}, {"asset", "4"}, {"资产", "4"},
-                {"holding", "4"}, {"持仓", "4"}, {"position", "3"},
-                {"account", "3"}, {"账户", "3"}, {"ledger", "3"}, {"账本", "3"},
-                {"balance", "2"}, {"余额", "2"}, {"portfolio", "3"}, {"组合", "2"},
-                {"fund", "1"}, {"基金", "1"}, {"stock", "1"}, {"股票", "1"},
-        };
-        String[] penalized = {"trade", "transaction", "history", "record", "流水", "交易记录",
-                "quote", "行情", "news", "资讯", "search", "搜索", "watchlist", "自选",
-                "dividend", "分红", "tax", "缴税", "calendar", "日历"};
-        List<JSONObject> scored = new ArrayList<>();
-        List<Integer> scores = new ArrayList<>();
-        for (int i = 0; i < tools.length(); i++) {
-            JSONObject t = tools.optJSONObject(i);
-            if (t == null) continue;
-            String hay = (t.optString("name") + " " + t.optString("description"))
-                    .toLowerCase(Locale.ROOT);
-            int score = 0;
-            for (String[] w : weighted) {
-                if (hay.contains(w[0])) score += Integer.parseInt(w[1]);
-            }
-            for (String k : penalized) if (hay.contains(k)) score -= 3;
-            scored.add(t);
-            scores.add(score);
-        }
-        for (int i = 0; i < scored.size(); i++) {
-            for (int j = i + 1; j < scored.size(); j++) {
-                if (scores.get(j) > scores.get(i)) {
-                    JSONObject tt = scored.get(i); scored.set(i, scored.get(j)); scored.set(j, tt);
-                    int ts = scores.get(i); scores.set(i, scores.get(j)); scores.set(j, ts);
+    /**
+     * 表格格式归一化：同花顺部分工具返回 {columns:[...], rows:[[...]]}
+     * （如 queryFundAccount 的 funds），转成对象数组后按列名映射解析。
+     * columns 元素可为字符串或 {name/title/key/field/label} 对象；
+     * rows 元素可为数组（与 columns 对位）或已是对象。
+     */
+    static Object normalizeTables(Object node) {
+        if (node instanceof JSONObject) {
+            JSONObject obj = (JSONObject) node;
+            JSONArray columns = obj.optJSONArray("columns");
+            JSONArray rows = obj.optJSONArray("rows");
+            if (columns != null && rows != null) {
+                List<String> names = new ArrayList<>();
+                for (int i = 0; i < columns.length(); i++) {
+                    Object col = columns.opt(i);
+                    if (col instanceof JSONObject) {
+                        JSONObject c = (JSONObject) col;
+                        String name = firstNonEmpty(c.optString("name", ""),
+                                c.optString("title", ""), c.optString("key", ""),
+                                c.optString("field", ""), c.optString("label", ""));
+                        names.add(name);
+                    } else {
+                        names.add(col != null ? String.valueOf(col) : "");
+                    }
                 }
+                JSONArray out = new JSONArray();
+                for (int i = 0; i < rows.length(); i++) {
+                    Object row = rows.opt(i);
+                    if (row instanceof JSONObject) {
+                        out.put(normalizeTables(row));
+                    } else if (row instanceof JSONArray) {
+                        JSONArray cells = (JSONArray) row;
+                        JSONObject item = new JSONObject();
+                        for (int j = 0; j < names.size() && j < cells.length(); j++) {
+                            if (names.get(j).isEmpty()) continue;
+                            try {
+                                item.put(names.get(j), normalizeTables(cells.opt(j)));
+                            } catch (Exception ignored) {}
+                        }
+                        out.put(item);
+                    }
+                }
+                return out;
+            }
+            JSONObject copy = new JSONObject();
+            Iterator<String> it = obj.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                try {
+                    copy.put(k, normalizeTables(obj.opt(k)));
+                } catch (Exception ignored) {}
+            }
+            return copy;
+        }
+        if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            JSONArray out = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                out.put(normalizeTables(arr.opt(i)));
+            }
+            return out;
+        }
+        if (node instanceof String) {
+            String t = ((String) node).trim();
+            if (t.startsWith("{") || t.startsWith("[")) {
+                try {
+                    Object parsed = t.startsWith("{") ? new JSONObject(t) : new JSONArray(t);
+                    return normalizeTables(parsed).toString();
+                } catch (Exception ignored) {}
             }
         }
-        return scored;
+        return node;
     }
 
-    /**
-     * 参数填充：优先 schema 默认值；必填参数按 enum/类型启发式给值
-     * （枚举优先选含 stock/all/total/股票/全部 的项，分页给 1/100），
-     * 其余不填，让服务端返回全部账户。
-     */
-    private static JSONObject defaultArgs(JSONObject tool) {
-        JSONObject args = new JSONObject();
-        try {
-            JSONObject schema = tool.optJSONObject("inputSchema");
-            JSONObject props = schema != null ? schema.optJSONObject("properties") : null;
-            if (props == null) return args;
-            java.util.Set<String> required = new java.util.HashSet<>();
-            JSONArray reqArr = schema.optJSONArray("required");
-            if (reqArr != null) {
-                for (int i = 0; i < reqArr.length(); i++) required.add(reqArr.optString(i));
-            }
-            Iterator<String> keys = props.keys();
-            while (keys.hasNext()) {
-                String k = keys.next();
-                JSONObject prop = props.optJSONObject(k);
-                if (prop == null) continue;
-                if (prop.has("default")) {
-                    args.put(k, prop.get("default"));
-                    continue;
-                }
-                if (!required.contains(k)) continue;
-                JSONArray enums = prop.optJSONArray("enum");
-                if (enums != null && enums.length() > 0) {
-                    Object chosen = enums.opt(0);
-                    for (int i = 0; i < enums.length(); i++) {
-                        String ev = String.valueOf(enums.opt(i)).toLowerCase(Locale.ROOT);
-                        if (ev.contains("stock") || ev.contains("all") || ev.contains("total")
-                                || ev.contains("股票") || ev.contains("全部")) {
-                            chosen = enums.opt(i);
-                            break;
-                        }
-                    }
-                    args.put(k, chosen);
-                    continue;
-                }
-                String type = prop.optString("type", "string");
-                String lk = k.toLowerCase(Locale.ROOT);
-                switch (type) {
-                    case "integer":
-                    case "number":
-                        args.put(k, lk.contains("size") || lk.contains("limit") ? 100 : 1);
-                        break;
-                    case "boolean":
-                        args.put(k, true);
-                        break;
-                    case "array":
-                        args.put(k, new JSONArray());
-                        break;
-                    case "object":
-                        args.put(k, new JSONObject());
-                        break;
-                    default:
-                        args.put(k, "");
-                }
-            }
-        } catch (Exception ignored) {}
-        return args;
+    private static String firstNonEmpty(String... values) {
+        for (String v : values) {
+            if (v != null && !v.trim().isEmpty()) return v.trim();
+        }
+        return "";
     }
 
     // ---------- 返回解析（启发式，宁缺毋滥） ----------
@@ -780,7 +1048,7 @@ public final class ThsSecuritiesSync {
     static Snapshot parseSnapshot(JSONObject result) {
         List<Object> roots = new ArrayList<>();
         List<String> plainTexts = new ArrayList<>();
-        collectRoots(result, roots, plainTexts, 0);
+        collectRoots(normalizeTables(result), roots, plainTexts, 0);
 
         Double total = pickTotal(roots, TOTAL_KEYS);
         if (total == null) {
