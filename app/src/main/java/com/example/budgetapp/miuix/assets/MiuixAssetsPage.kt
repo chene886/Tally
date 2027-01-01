@@ -790,12 +790,16 @@ class MiuixAssetsPage(
         modifier: Modifier = Modifier,
         shareText: String? = null,
     ) {
+        val secSyncTime = ThsSecuritiesSync.lastSyncTime(activity)
+        val secAccount = remember(item.id, secSyncTime) { securitiesAccountForAsset(item.id) }
+        var holdingsExpanded by remember(item.id) { mutableStateOf(false) }
+        Column(modifier = modifier) {
         if (item.type == 3) {
             InvestmentAssetCard(
                 item = item,
                 isDefault = item.id == defaultAssetId,
                 isCustomBg = isCustomBg,
-                modifier = modifier,
+                modifier = Modifier,
                 shareText = shareText,
                 onClick = { bounds ->
                     HapticUtils.tap(hostView, HapticUtils.Scope.BUTTON_ACTION)
@@ -812,7 +816,7 @@ class MiuixAssetsPage(
                 isDefault = item.id == defaultAssetId,
                 isCurrencyEnabled = isCurrencyEnabled,
                 isCustomBg = isCustomBg,
-                modifier = modifier,
+                modifier = Modifier,
                 shareText = shareText,
                 onClick = { bounds ->
                     HapticUtils.tap(hostView, HapticUtils.Scope.BUTTON_ACTION)
@@ -827,6 +831,243 @@ class MiuixAssetsPage(
                     toggleDefaultAsset(item)
                 }
             )
+        }
+        if (secAccount != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            SecuritiesHoldingsToggle(
+                account = secAccount,
+                syncTime = secSyncTime,
+                expanded = holdingsExpanded,
+                onToggle = {
+                    HapticUtils.tap(hostView, HapticUtils.Scope.TAB_FILTER)
+                    holdingsExpanded = !holdingsExpanded
+                }
+            )
+            if (holdingsExpanded) {
+                Spacer(modifier = Modifier.height(6.dp))
+                SecuritiesHoldingsPanel(account = secAccount, syncTime = secSyncTime)
+            }
+        }
+        }
+    }
+
+
+    /** 按绑定 assetId 从同花顺持仓缓存里找对应账户（多账户各自对应；单账户兼容旧绑定）。 */
+    private fun securitiesAccountForAsset(assetId: Int): org.json.JSONObject? {
+        if (assetId == 0) return null
+        return try {
+            val raw = ThsSecuritiesSync.cachedAccountsJson(activity)
+            if (raw.isEmpty()) return null
+            val accounts = org.json.JSONObject(raw).optJSONArray("accounts") ?: return null
+            for (i in 0 until accounts.length()) {
+                val acc = accounts.optJSONObject(i) ?: continue
+                if (acc.optInt("assetId", 0) == assetId) return acc
+            }
+            if (accounts.length() == 1 && ThsSecuritiesSync.boundAssetId(activity) == assetId) {
+                accounts.optJSONObject(0)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** 证券资产项下方的持仓明细展开行（不影响卡片本身点击编辑）。 */
+    @Composable
+    private fun SecuritiesHoldingsToggle(
+        account: org.json.JSONObject,
+        syncTime: Long,
+        expanded: Boolean,
+        onToggle: () -> Unit,
+    ) {
+        val colors = MiuixTheme.colorScheme
+        val count = account.optJSONArray("positions")?.length() ?: 0
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.surfaceContainer.copy(alpha = 0.55f))
+                .clickable { onToggle() }
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "持仓明细 · $count 只",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            if (syncTime > 0) {
+                Text(
+                    text = "同步 " + java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
+                        .format(java.util.Date(syncTime)) + "  ",
+                    fontSize = 12.sp,
+                    color = colors.onSurfaceVariantSummary
+                )
+            }
+            Text(
+                text = if (expanded) "▾" else "▸",
+                fontSize = 14.sp,
+                color = colors.primary
+            )
+        }
+    }
+
+    /** 资产页内展开的持仓明细：每只股票市值/今日涨跌/占账户占比，底部闲置资金。 */
+    @Composable
+    private fun SecuritiesHoldingsPanel(account: org.json.JSONObject, syncTime: Long) {
+        val colors = MiuixTheme.colorScheme
+        val masked = PrivacyMaskManager.isMasked
+        val total = account.optDouble("totalAsset", 0.0)
+        val positions = account.optJSONArray("positions")
+        fun money(v: Double): String =
+            if (masked) PrivacyMaskManager.MASK_TEXT
+            else String.format(Locale.CHINA, "¥%,.2f", v)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(colors.surfaceContainer.copy(alpha = 0.38f))
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            if (positions == null || positions.length() == 0) {
+                Text(
+                    text = "该账户未返回持仓明细（可能只返回汇总）",
+                    fontSize = 12.sp,
+                    color = colors.onSurfaceVariantSummary
+                )
+            } else {
+                for (pi in 0 until positions.length()) {
+                    val pos = positions.optJSONObject(pi) ?: continue
+                    SecuritiesPositionRow(pos, total, masked)
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+            }
+            if (account.has("cash")) {
+                val cash = account.optDouble("cash", 0.0)
+                val cashPct = if (total > 0) cash / total * 100 else 0.0
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "闲置资金",
+                        fontSize = 14.sp,
+                        color = colors.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = money(cash) + String.format(Locale.CHINA, " · %.1f%%", cashPct),
+                        fontSize = 14.sp,
+                        color = colors.onSurfaceVariantSummary
+                    )
+                }
+            }
+            if (syncTime > 0) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "数据同步于 " + java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
+                        .format(java.util.Date(syncTime)) + "（离线显示上次同步结果）",
+                    fontSize = 12.sp,
+                    color = colors.onSurfaceVariantSummary
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun SecuritiesPositionRow(pos: org.json.JSONObject, accountTotal: Double, masked: Boolean) {
+        val colors = MiuixTheme.colorScheme
+        val mv = if (pos.has("marketValue")) pos.optDouble("marketValue") else null
+        val pct = if (mv != null && accountTotal > 0) mv / accountTotal * 100 else null
+        val todayProfit = if (pos.has("todayProfit")) pos.optDouble("todayProfit") else null
+        val todayPct = if (pos.has("todayPct")) pos.optDouble("todayPct") else null
+        val profit = if (pos.has("profit")) pos.optDouble("profit") else null
+        val change = todayProfit ?: profit
+        val changeLabel = if (todayProfit != null) "今日" else "持仓盈亏"
+        val red = Color(0xFFE53935)
+        val green = Color(0xFF43A047)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = pos.optString("name").ifEmpty { pos.optString("code") },
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface
+                    )
+                    val sub = buildString {
+                        val code = pos.optString("code")
+                        if (code.isNotEmpty()) append(code)
+                        if (pos.has("quantity")) {
+                            if (isNotEmpty()) append(" · ")
+                            append(String.format(Locale.CHINA, "%.0f 股", pos.optDouble("quantity")))
+                        }
+                        if (pos.has("price")) {
+                            if (isNotEmpty()) append(" · ")
+                            append(String.format(Locale.CHINA, "现价 %.2f", pos.optDouble("price")))
+                        }
+                    }
+                    if (sub.isNotEmpty()) {
+                        Text(text = sub, fontSize = 12.sp, color = colors.onSurfaceVariantSummary)
+                    }
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = when {
+                            masked -> PrivacyMaskManager.MASK_TEXT
+                            mv != null -> String.format(Locale.CHINA, "¥%,.2f", mv)
+                            else -> "—"
+                        },
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface
+                    )
+                    if (change != null || todayPct != null) {
+                        val changeText = buildString {
+                            append(changeLabel).append(' ')
+                            if (change != null) {
+                                append(
+                                    if (masked) PrivacyMaskManager.MASK_TEXT
+                                    else String.format(Locale.CHINA, "%+,.2f", change)
+                                )
+                            }
+                            if (todayPct != null) {
+                                append(String.format(Locale.CHINA, " (%+.2f%%)", todayPct))
+                            }
+                        }
+                        Text(
+                            text = changeText,
+                            fontSize = 12.sp,
+                            color = when {
+                                (change ?: 0.0) > 0 || (todayPct ?: 0.0) > 0 -> red
+                                (change ?: 0.0) < 0 || (todayPct ?: 0.0) < 0 -> green
+                                else -> colors.onSurfaceVariantSummary
+                            }
+                        )
+                    }
+                    if (pct != null) {
+                        Text(
+                            text = String.format(Locale.CHINA, "占账户 %.1f%%", pct),
+                            fontSize = 12.sp,
+                            color = colors.onSurfaceVariantSummary
+                        )
+                    }
+                }
+            }
+            if (pct != null) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(4.dp)
+                        .background(colors.surfaceVariant, RoundedCornerShape(2.dp))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth((pct / 100).toFloat().coerceIn(0f, 1f))
+                            .height(4.dp)
+                            .background(colors.primary, RoundedCornerShape(2.dp))
+                    )
+                }
+            }
         }
     }
 
@@ -1016,9 +1257,20 @@ class MiuixAssetsPage(
                     item.installmentAmount
                 )
             }
-        } else if (item.id != 0 && item.id == ThsSecuritiesSync.boundAssetId(activity)) {
-            val profit = ThsSecuritiesSync.todayProfit(activity)
-            val pct = ThsSecuritiesSync.todayProfitPct(activity)
+        } else if (securitiesAccountForAsset(item.id) != null) {
+            val secAcc = securitiesAccountForAsset(item.id)
+            val profit = if (secAcc != null && secAcc.has("todayProfit")) {
+                secAcc.optDouble("todayProfit")
+            } else {
+                ThsSecuritiesSync.todayProfit(activity)
+            }
+            val pct = if (profit != null && secAcc != null) {
+                val total = secAcc.optDouble("totalAsset", 0.0)
+                val base = total - profit
+                if (base > 0) profit / base * 100 else ThsSecuritiesSync.todayProfitPct(activity)
+            } else {
+                ThsSecuritiesSync.todayProfitPct(activity)
+            }
             val syncTime = ThsSecuritiesSync.lastSyncTime(activity)
             val profitText = if (isMasked) {
                 "今日 ${PrivacyMaskManager.MASK_TEXT}"
