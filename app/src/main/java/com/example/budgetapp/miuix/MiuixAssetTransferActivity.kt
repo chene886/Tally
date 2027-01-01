@@ -159,7 +159,7 @@ private fun MiuixAssetTransferScreen(
     val subItemsLive by remember {
         AppDatabase.getDatabase(context).assetSubItemDao().getAllLive()
     }.observeAsState(emptyList())
-    data class Endpoint(val asset: AssetAccount, val sub: AssetSubItem?, val label: String)
+    class Endpoint(val asset: AssetAccount, val sub: AssetSubItem?, val label: String)
     val endpoints = remember(allAssets, subItemsLive) {
         val subsByAsset = subItemsLive.orEmpty().groupBy { it.assetId }
         buildList {

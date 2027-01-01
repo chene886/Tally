@@ -271,7 +271,7 @@ private fun MiuixRecordEditorScreen(
     val subItemsLive by remember {
         AppDatabase.getDatabase(context).assetSubItemDao().getAllLive()
     }.observeAsState(emptyList())
-    data class AssetEndpoint(val asset: AssetAccount, val sub: AssetSubItem?, val label: String)
+    class AssetEndpoint(val asset: AssetAccount, val sub: AssetSubItem?, val label: String)
     val selectableEndpoints = remember(allAssets, subItemsLive) {
         val subsByAsset = subItemsLive.orEmpty().groupBy { it.assetId }
         buildList {
