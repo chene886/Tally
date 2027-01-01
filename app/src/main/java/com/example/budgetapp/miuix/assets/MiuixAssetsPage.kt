@@ -535,37 +535,27 @@ class MiuixAssetsPage(
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 if (showCategoryGroups) {
-                                    groupedAccounts.forEach { group ->
-                                        item(key = "asset_category_header_${group.name}") {
-                                            AssetCategoryGroupHeader(
-                                                group = group,
-                                                labelColor = bareTextColor,
-                                                collapsed = group.name in collapsedCategories,
-                                                onToggleCollapsed = {
+                                    items(groupedAccounts, key = { "asset_category_group_${it.name}" }) { group ->
+                                        AssetCategoryGroupCard(
+                                            group = group,
+                                            isCurrencyEnabled = isCurrencyEnabled,
+                                            isCustomBg = isCustomBg,
+                                            hostView = hostView,
+                                            collapsed = group.name in collapsedCategories,
+                                            onToggleCollapsed = {
+                                                HapticUtils.tap(hostView, HapticUtils.Scope.TAB_FILTER)
+                                                toggleCategoryCollapsed(group.name)
+                                            },
+                                            onHeaderClick = if (group.name in assetCategories) {
+                                                {
                                                     HapticUtils.tap(hostView, HapticUtils.Scope.TAB_FILTER)
-                                                    toggleCategoryCollapsed(group.name)
-                                                },
-                                                onClick = if (group.name in assetCategories) {
-                                                    {
-                                                        HapticUtils.tap(hostView, HapticUtils.Scope.TAB_FILTER)
-                                                        selectedCategoryFilter = group.name
-                                                    }
-                                                } else {
-                                                    null
+                                                    selectedCategoryFilter = group.name
                                                 }
-                                            )
-                                        }
-                                        if (group.name !in collapsedCategories) {
-                                            items(group.accounts, key = { it.id }) { item ->
-                                                AssetAccountCard(
-                                                    item = item,
-                                                    isCurrencyEnabled = isCurrencyEnabled,
-                                                    isCustomBg = isCustomBg,
-                                                    hostView = hostView,
-                                                    modifier = Modifier.animateItem()
-                                                )
-                                            }
-                                        }
+                                            } else {
+                                                null
+                                            },
+                                            modifier = Modifier.animateItem()
+                                        )
                                     }
                                 } else {
                                     items(filteredAccounts, key = { it.id }) { item ->
@@ -829,65 +819,102 @@ class MiuixAssetsPage(
         }
     }
 
-    /** 分类分组标题：箭头折叠/展开，点标题切到该分类标签；显示项数与分类总资产。 */
+    /**
+     * 分类大卡片：顶部是分类标题行（箭头折叠/展开、点标题切到该分类标签、
+     * 项数与分类总资产），下方在同一张大卡片内列组内资产小卡片；
+     * 折叠时只剩标题行。外层用半透明 surface 与内层实心资产卡片拉开层次，
+     * 自定义壁纸背景时走毛玻璃，与资产卡片保持一致。
+     */
     @Composable
-    private fun AssetCategoryGroupHeader(
+    private fun AssetCategoryGroupCard(
         group: AssetCategoryGroup,
-        labelColor: Color,
+        isCurrencyEnabled: Boolean,
+        isCustomBg: Boolean,
+        hostView: View,
         collapsed: Boolean,
         onToggleCollapsed: () -> Unit,
-        onClick: (() -> Unit)?,
+        onHeaderClick: (() -> Unit)?,
+        modifier: Modifier = Modifier,
     ) {
         val colors = MiuixTheme.colorScheme
         val isMasked = PrivacyMaskManager.isMasked
-        Row(
-            modifier = Modifier
+        val outerModifier = if (isCustomBg) {
+            modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { onToggleCollapsed() },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (collapsed) "▸" else "▾",
-                    fontSize = 16.sp,
-                    color = labelColor
-                )
-            }
+                .miuixLiveGlass(cornerRadius = 20.dp, blurRadiusDp = 24f)
+                .clip(RoundedCornerShape(20.dp))
+                .background(colors.surfaceContainer.copy(alpha = 0.38f))
+        } else {
+            modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(colors.surfaceContainer.copy(alpha = 0.55f))
+        }
+        Column(modifier = outerModifier) {
             Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
-                    .padding(vertical = 4.dp),
+                    .fillMaxWidth()
+                    .padding(start = 8.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = group.name,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = labelColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "${group.accounts.size} 项",
-                    fontSize = 12.sp,
-                    color = labelColor.copy(alpha = 0.7f)
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = if (isMasked) PrivacyMaskManager.MASK_TEXT else group.totalText,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.primary,
-                    maxLines = 1
-                )
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onToggleCollapsed() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (collapsed) "▸" else "▾",
+                        fontSize = 16.sp,
+                        color = colors.onSurface
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .then(if (onHeaderClick != null) Modifier.clickable { onHeaderClick() } else Modifier)
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = group.name,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "${group.accounts.size} 项",
+                        fontSize = 12.sp,
+                        color = colors.onSurfaceVariantSummary
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = if (isMasked) PrivacyMaskManager.MASK_TEXT else group.totalText,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.primary,
+                        maxLines = 1
+                    )
+                }
+            }
+            if (!collapsed) {
+                Column(
+                    modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    group.accounts.forEach { item ->
+                        AssetAccountCard(
+                            item = item,
+                            isCurrencyEnabled = isCurrencyEnabled,
+                            isCustomBg = isCustomBg,
+                            hostView = hostView
+                        )
+                    }
+                }
             }
         }
     }
@@ -1097,21 +1124,38 @@ class MiuixAssetsPage(
             }
         }
 
-        val infoText = String.format(
-            Locale.CHINA,
-            "%s (%s | %s)\n本金: %s%.2f\n存入: %s | 结算: %s\n周期: %d个月 | 年化: %.2f%%\n预计结算: %s%.2f",
-            item.name.orEmpty(),
-            typeStr,
-            interestModeStr,
-            symbol,
-            item.amount,
-            depositStr,
-            settlementStr,
-            item.durationMonths,
-            item.interestRate,
-            symbol,
-            item.expectedReturn
-        )
+        val isMasked = PrivacyMaskManager.isMasked
+        val infoText = if (isMasked) {
+            String.format(
+                Locale.CHINA,
+                "%s (%s | %s)\n本金: %s\n存入: %s | 结算: %s\n周期: %d个月 | 年化: %.2f%%\n预计结算: %s",
+                item.name.orEmpty(),
+                typeStr,
+                interestModeStr,
+                PrivacyMaskManager.MASK_TEXT,
+                depositStr,
+                settlementStr,
+                item.durationMonths,
+                item.interestRate,
+                PrivacyMaskManager.MASK_TEXT
+            )
+        } else {
+            String.format(
+                Locale.CHINA,
+                "%s (%s | %s)\n本金: %s%.2f\n存入: %s | 结算: %s\n周期: %d个月 | 年化: %.2f%%\n预计结算: %s%.2f",
+                item.name.orEmpty(),
+                typeStr,
+                interestModeStr,
+                symbol,
+                item.amount,
+                depositStr,
+                settlementStr,
+                item.durationMonths,
+                item.interestRate,
+                symbol,
+                item.expectedReturn
+            )
+        }
 
         val customColorArgb = resolveCustomColorArgb(item)
         val hasHighlight = isDefault || customColorArgb != null
@@ -1362,26 +1406,6 @@ class MiuixAssetsPage(
         }
     }
 
-    private fun symbolToCurrencyCode(symbol: String?): String = when (symbol) {
-        null, "", "¥" -> "CNY"
-        "$" -> "USD"
-        "€" -> "EUR"
-        "£" -> "GBP"
-        "HK$" -> "HKD"
-        "NT$" -> "TWD"
-        "JP¥" -> "JPY"
-        "₩" -> "KRW"
-        "C$" -> "CAD"
-        "A$" -> "AUD"
-        "S$" -> "SGD"
-        "NZ$" -> "NZD"
-        "₹" -> "INR"
-        "₽" -> "RUB"
-        "฿" -> "THB"
-        "₫" -> "VND"
-        "₱" -> "PHP"
-        "R$" -> "BRL"
-        "Rp" -> "IDR"
-        else -> "CNY"
-    }
+    private fun symbolToCurrencyCode(symbol: String?): String =
+        ExchangeRateManager.symbolToCurrencyCode(symbol)
 }

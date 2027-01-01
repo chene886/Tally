@@ -25,8 +25,8 @@ android {
         applicationId = "com.example.budgetapp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 119
-        versionName = "3.9.8"
+        versionCode = 120
+        versionName = "3.9.9"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -146,8 +146,6 @@ dependencies {
     implementation("cn.6tail:lunar:1.3.15")
 
     implementation("com.google.android.flexbox:flexbox:3.0.0")
-
-    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
 
     implementation("com.caverock:androidsvg-aar:1.4")
 

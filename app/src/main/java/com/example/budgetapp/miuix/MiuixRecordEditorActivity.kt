@@ -33,15 +33,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
@@ -64,8 +67,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +81,7 @@ import androidx.lifecycle.ViewModelProvider
 import com.example.budgetapp.database.AssetAccount
 import com.example.budgetapp.database.Transaction
 import com.example.budgetapp.ui.PhotoActionActivity
+import com.example.budgetapp.util.AmountExpressionHelper
 import com.example.budgetapp.util.AssistantConfig
 import com.example.budgetapp.util.CategoryManager
 import com.example.budgetapp.util.HapticUtils
@@ -207,76 +213,16 @@ private fun sanitizeDecimalAmount(input: String): String {
 }
 
 /**
- * 轻量金额加减表达式清洗：允许数字、小数点（每段最多 1 个小数点与 2 位小数）及 + / - 运算符，
- * 禁止连续运算符与前导运算符。
+ * 轻量金额四则表达式清洗（+ / - / × / ÷），委托公共引擎 [AmountExpressionHelper]。
  */
-internal fun sanitizeAmountExpression(input: String): String {
-    if (input.isEmpty()) return ""
-    val normalized = input.replace('＋', '+').replace('－', '-').replace('−', '-')
-    val out = StringBuilder()
-    var segHasDot = false
-    var segFracCount = 0
-    var lastWasOp = true
-    for (ch in normalized) {
-        when {
-            ch.isDigit() -> {
-                if (segHasDot) {
-                    if (segFracCount >= 2) continue
-                    segFracCount++
-                }
-                out.append(ch)
-                lastWasOp = false
-            }
-            ch == '.' -> {
-                if (!segHasDot && !lastWasOp) {
-                    out.append(ch)
-                    segHasDot = true
-                    segFracCount = 0
-                }
-            }
-            ch == '+' || ch == '-' -> {
-                if (out.isEmpty()) continue
-                if (lastWasOp) {
-                    out.setCharAt(out.length - 1, ch)
-                } else {
-                    out.append(ch)
-                    lastWasOp = true
-                    segHasDot = false
-                    segFracCount = 0
-                }
-            }
-        }
-    }
-    return out.toString()
-}
+internal fun sanitizeAmountExpression(input: String): String =
+    AmountExpressionHelper.sanitize(input)
 
 /**
- * 计算轻量加减金额表达式（如 "12.5+8.8-2" -> 19.3），非法或非正数返回 null。
+ * 计算轻量四则金额表达式（如 "10+2×3" -> 16.0），非法、除零或非正数返回 null。
  */
-internal fun evaluateAmountExpression(expr: String): Double? {
-    val clean = expr.trim().trimEnd('+', '-', '.')
-    if (clean.isEmpty()) return null
-    var total = 0.0
-    var sign = 1.0
-    var numStart = 0
-    var hasAnyNum = false
-    for (i in 0..clean.length) {
-        val isEnd = i == clean.length
-        val ch = if (isEnd) '+' else clean[i]
-        if (isEnd || ch == '+' || ch == '-') {
-            val token = clean.substring(numStart, i)
-            if (token.isNotEmpty()) {
-                val v = token.toDoubleOrNull() ?: return null
-                total += sign * v
-                hasAnyNum = true
-            }
-            sign = if (ch == '-') -1.0 else 1.0
-            numStart = i + 1
-        }
-    }
-    if (!hasAnyNum) return null
-    return kotlin.math.round(total * 100.0) / 100.0
-}
+internal fun evaluateAmountExpression(expr: String): Double? =
+    AmountExpressionHelper.evaluateOrNull(expr)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -331,7 +277,8 @@ private fun MiuixRecordEditorScreen(
     // Form states
     var initializedFromExisting by remember { mutableStateOf(false) }
     var typeTabIndex by remember { mutableIntStateOf(0) } // 0=支出, 1=收入, 2=负债, 3=借出, 4=转账
-    var amountText by remember { mutableStateOf("") }
+    var amountFieldValue by remember { mutableStateOf(TextFieldValue("")) }
+    val amountText = amountFieldValue.text
     var transferFeeText by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(expenseCategories.firstOrNull() ?: "餐饮") }
     var selectedSubCategory by remember { mutableStateOf("") }
@@ -421,7 +368,8 @@ private fun MiuixRecordEditorScreen(
             4 -> 3
             else -> 0
         }
-        amountText = String.format(Locale.US, "%.2f", tx.amount)
+        val initAmtStr = String.format(Locale.US, "%.2f", tx.amount)
+        amountFieldValue = TextFieldValue(initAmtStr, TextRange(initAmtStr.length))
         transferFeeText = if (tx.type == 2 && tx.transferFee > 0.004) {
             String.format(Locale.US, "%.2f", tx.transferFee)
         } else ""
@@ -795,14 +743,17 @@ private fun MiuixRecordEditorScreen(
                 MiuixSubPageCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         // Amount hero input
-                        val hasCalcOp = amountText.contains('+') || amountText.contains('-')
+                        val hasCalcOp = AmountExpressionHelper.hasOperator(amountText)
+                        val isDivByZero = remember(amountText) {
+                            hasCalcOp && AmountExpressionHelper.hasDivisionByZero(amountText)
+                        }
                         val calcPreview = remember(amountText) {
-                            if (hasCalcOp) evaluateAmountExpression(amountText) else null
+                            if (hasCalcOp) AmountExpressionHelper.evaluateOrNull(amountText) else null
                         }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 18.dp),
+                                .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (isCurrencyEnabled) {
@@ -824,8 +775,18 @@ private fun MiuixRecordEditorScreen(
                                 Spacer(modifier = Modifier.width(10.dp))
                             }
                             BasicTextField(
-                                value = amountText,
-                                onValueChange = { amountText = sanitizeAmountExpression(it) },
+                                value = amountFieldValue,
+                                onValueChange = { incoming ->
+                                    val sanitized = AmountExpressionHelper.sanitize(incoming.text)
+                                    val cursor = if (sanitized == incoming.text) {
+                                        incoming.selection
+                                    } else {
+                                        val delta = sanitized.length - incoming.text.length
+                                        val nextPos = (incoming.selection.end + delta).coerceIn(0, sanitized.length)
+                                        TextRange(nextPos)
+                                    }
+                                    amountFieldValue = TextFieldValue(text = sanitized, selection = cursor)
+                                },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 textStyle = TextStyle(
@@ -849,94 +810,181 @@ private fun MiuixRecordEditorScreen(
                                     }
                                 }
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+
+                        // 四则运算快捷条（+ − × ÷）+ 实时结果预览与「得出结果」
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 18.dp, end = 18.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 val opBg = MiuixTheme.colorScheme.onSurface.copy(alpha = if (isDark) 0.10f else 0.06f)
-                                Box(
-                                    modifier = Modifier
-                                        .size(30.dp)
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .background(opBg)
-                                        .clickable {
-                                            HapticUtils.tick(hostView)
-                                            amountText = sanitizeAmountExpression("$amountText+")
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "+",
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MiuixTheme.colorScheme.primary
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(30.dp)
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .background(opBg)
-                                        .clickable {
-                                            HapticUtils.tick(hostView)
-                                            amountText = sanitizeAmountExpression("$amountText-")
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "−",
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MiuixTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        }
-
-                        if (hasCalcOp) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 18.dp, end = 18.dp, bottom = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = if (calcPreview != null && calcPreview > 0.0) {
-                                        val sym = if (isCurrencyEnabled) currencySymbol else "¥"
-                                        String.format(Locale.US, "= %s%.2f", sym, calcPreview)
-                                    } else {
-                                        "结果需大于 0"
-                                    },
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (calcPreview != null && calcPreview > 0.0) {
-                                        MiuixTheme.colorScheme.primary
-                                    } else {
-                                        MiuixTheme.colorScheme.error
-                                    }
-                                )
-                                if (calcPreview != null && calcPreview > 0.0) {
+                                val ops = listOf("+" to '+', "−" to '-', "×" to '×', "÷" to '÷')
+                                ops.forEach { (label, opChar) ->
                                     Box(
                                         modifier = Modifier
+                                            .size(width = 34.dp, height = 28.dp)
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                            .background(opBg)
                                             .clickable {
-                                                HapticUtils.tick(hostView)
-                                                amountText = String.format(Locale.US, "%.2f", calcPreview)
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                                HapticUtils.tick(hostView, HapticUtils.Scope.CALCULATOR)
+                                                val next = AmountExpressionHelper.appendOperator(amountText, opChar)
+                                                amountFieldValue = TextFieldValue(
+                                                    text = next,
+                                                    selection = TextRange(next.length)
+                                                )
+                                            },
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = "得出结果",
-                                            fontSize = 12.sp,
+                                            text = label,
+                                            fontSize = 15.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MiuixTheme.colorScheme.primary
                                         )
                                     }
                                 }
                             }
+
+                            if (hasCalcOp) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = when {
+                                            isDivByZero -> "除数不能为 0"
+                                            calcPreview != null && calcPreview > 0.0 -> {
+                                                val sym = if (isCurrencyEnabled) currencySymbol else "¥"
+                                                String.format(Locale.US, "= %s%.2f", sym, calcPreview)
+                                            }
+                                            else -> "结果需大于 0"
+                                        },
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (!isDivByZero && calcPreview != null && calcPreview > 0.0) {
+                                            MiuixTheme.colorScheme.primary
+                                        } else {
+                                            MiuixTheme.colorScheme.error
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (!isDivByZero && calcPreview != null && calcPreview > 0.0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                                .clickable {
+                                                    HapticUtils.tick(hostView, HapticUtils.Scope.CALCULATOR)
+                                                    val formatted = AmountExpressionHelper.formatResult(calcPreview)
+                                                    amountFieldValue = TextFieldValue(
+                                                        text = formatted,
+                                                        selection = TextRange(formatted.length)
+                                                    )
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = "得出结果",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MiuixTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 跨币种自动换算实时预览
+                        val crossCurrencyHint = remember(
+                            isCurrencyEnabled,
+                            isAssetEnabled,
+                            currencySymbol,
+                            selectedAssetIndex,
+                            selectedTargetAssetIndex,
+                            selectableAssets,
+                            typeTabIndex,
+                            amountText,
+                            calcPreview
+                        ) {
+                            if (!isCurrencyEnabled || !isAssetEnabled) return@remember null
+                            val evalAmt = (if (hasCalcOp) calcPreview else amountText.trim().toDoubleOrNull()) ?: 0.0
+                            val txSym = currencySymbol.ifEmpty { "¥" }
+                            val txCode = com.example.budgetapp.util.ExchangeRateManager.symbolToCurrencyCode(txSym)
+                            val fromAsset = selectableAssets.getOrNull(selectedAssetIndex)?.takeIf { it.id > 0 }
+                            val toAsset = if (typeTabIndex == 4) {
+                                selectableAssets.getOrNull(selectedTargetAssetIndex)?.takeIf { it.id > 0 }
+                            } else null
+
+                            val parts = mutableListOf<String>()
+                            if (fromAsset != null) {
+                                val accSym = fromAsset.currencySymbol?.takeIf { it.isNotEmpty() } ?: "¥"
+                                if (!com.example.budgetapp.util.ExchangeRateManager.isSameCurrency(txSym, accSym)) {
+                                    val accCode = com.example.budgetapp.util.ExchangeRateManager.symbolToCurrencyCode(accSym)
+                                    val rate = com.example.budgetapp.util.ExchangeRateManager.getEffectiveRateSync(context, txCode, accCode)
+                                    val action = when (typeTabIndex) {
+                                        1 -> "入账"
+                                        4 -> "转出扣款"
+                                        else -> "扣款"
+                                    }
+                                    val convertedText = if (evalAmt > 0.004) {
+                                        String.format(Locale.CHINA, " %s%.2f", accSym, evalAmt * rate)
+                                    } else ""
+                                    parts.add(
+                                        String.format(
+                                            Locale.CHINA,
+                                            "「%s」将按 1 %s ≈ %s %s %s%s",
+                                            fromAsset.name,
+                                            txCode,
+                                            com.example.budgetapp.util.ExchangeRateManager.formatRate(rate),
+                                            accCode,
+                                            action,
+                                            convertedText
+                                        )
+                                    )
+                                }
+                            }
+                            if (toAsset != null) {
+                                val toSym = toAsset.currencySymbol?.takeIf { it.isNotEmpty() } ?: "¥"
+                                if (!com.example.budgetapp.util.ExchangeRateManager.isSameCurrency(txSym, toSym)) {
+                                    val toCode = com.example.budgetapp.util.ExchangeRateManager.symbolToCurrencyCode(toSym)
+                                    val rate = com.example.budgetapp.util.ExchangeRateManager.getEffectiveRateSync(context, txCode, toCode)
+                                    val convertedText = if (evalAmt > 0.004) {
+                                        String.format(Locale.CHINA, " %s%.2f", toSym, evalAmt * rate)
+                                    } else ""
+                                    parts.add(
+                                        String.format(
+                                            Locale.CHINA,
+                                            "「%s」将按 1 %s ≈ %s %s 到账%s",
+                                            toAsset.name,
+                                            txCode,
+                                            com.example.budgetapp.util.ExchangeRateManager.formatRate(rate),
+                                            toCode,
+                                            convertedText
+                                        )
+                                    )
+                                }
+                            }
+                            parts.takeIf { it.isNotEmpty() }?.joinToString("\n")
+                        }
+                        if (crossCurrencyHint != null) {
+                            Text(
+                                text = crossCurrencyHint,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                color = MiuixTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 18.dp, end = 18.dp, bottom = 10.dp)
+                            )
                         }
 
                         HorizontalDivider(
@@ -1867,35 +1915,73 @@ private fun MiuixRecordEditorScreen(
             }
         }
 
-        // Currency Picker Dialog (原生 Miuix WindowDialog)
-        val currencySymbols = remember { listOf("¥", "$", "€", "£", "HK$", "NT$", "₩", "₽") }
-        WindowDialog(
-            show = showCurrencyDialog,
-            title = "选择货币单位",
-            onDismissRequest = { showCurrencyDialog = false }
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                currencySymbols.chunked(4).forEach { rowSyms ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // Currency Picker Dialog (原生 Miuix WindowDialog，与货币单位设置页 AllCurrencies 保持完全一致)
+        if (showCurrencyDialog) {
+            var currencyQuery by remember { mutableStateOf("") }
+            val filteredCurrencies = remember(currencyQuery) {
+                val q = currencyQuery.trim().lowercase()
+                if (q.isEmpty()) AllCurrencies else AllCurrencies.filter {
+                    it.code.lowercase().contains(q) ||
+                        it.name.lowercase().contains(q) ||
+                        it.symbol.lowercase().contains(q)
+                }
+            }
+            WindowDialog(
+                show = showCurrencyDialog,
+                title = "选择货币单位",
+                onDismissRequest = { showCurrencyDialog = false }
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextField(
+                        value = currencyQuery,
+                        onValueChange = { currencyQuery = it },
+                        label = "搜索币种名称或代码",
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState())
                     ) {
-                        rowSyms.forEach { sym ->
-                            TextButton(
-                                text = sym,
-                                colors = if (sym == currencySymbol) {
-                                    ButtonDefaults.textButtonColorsPrimary()
-                                } else {
-                                    ButtonDefaults.textButtonColors()
-                                },
-                                onClick = {
-                                    currencySymbol = sym
-                                    showCurrencyDialog = false
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            filteredCurrencies.forEach { item ->
+                                val selected = item.symbol == currencySymbol
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (selected) MiuixTheme.colorScheme.primary
+                                            else MiuixTheme.colorScheme.secondaryContainer
+                                        )
+                                        .clickable {
+                                            currencySymbol = item.symbol
+                                            showCurrencyDialog = false
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = "${item.symbol} ${item.name}",
+                                        fontSize = 13.sp,
+                                        color = if (selected) {
+                                            MiuixTheme.colorScheme.onPrimary
+                                        } else {
+                                            MiuixTheme.colorScheme.onSecondaryContainer
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
+                    TextButton(
+                        text = "关闭",
+                        onClick = { showCurrencyDialog = false },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }

@@ -1239,7 +1239,15 @@ public class SelectToSpeakService extends AccessibilityService {
 
             btnSave.setOnClickListener(v -> {
                 try {
-                    double finalAmountValue = Double.parseDouble(etAmount.getText().toString());
+                    String rawAmountStr = etAmount.getText().toString();
+                    Double evaluated = com.example.budgetapp.util.AmountExpressionHelper.evaluateOrNull(rawAmountStr);
+                    if (evaluated == null || evaluated <= 0.0) {
+                        String msg = com.example.budgetapp.util.AmountExpressionHelper.hasDivisionByZero(rawAmountStr)
+                                ? "除数不能为 0" : "请输入有效金额";
+                        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    double finalAmountValue = evaluated;
                     String finalNoteText = com.example.budgetapp.miuix.MiuixQuickOverlayController.formatNoteTimestamp(selectedTime[0]);
                     String finalRemarkText = etRemark.getText().toString().trim();
 
@@ -1710,26 +1718,19 @@ public class SelectToSpeakService extends AccessibilityService {
                 );
                 return;
             }
-            dao.insert(t);
-            com.example.budgetapp.util.BookkeepingToastHelper.show(
-                    getApplicationContext(), "无障碍自动记账", type, amount, category, subCategory,
-                    (remark != null && !remark.isEmpty()) ? remark : note);
-
-            // 【向量分类】保存即学习（FR-5.5）：异步入队，失败静默，不影响记账
-            try {
-                com.example.budgetapp.vector.VectorLearningQueue.get(getApplicationContext())
-                        .enqueueSaved(note, type, category, subCategory, pendingLearnSource, t.id,
-                                pendingSuggestedCat, pendingSuggestedSub);
-            } catch (Throwable e) {
-                Log.w("AutoTrackService", "enqueue vector sample failed", e);
-            }
-
-            // 0b. 若为转账（type == 2），同步扣减转出账户并增加转入账户（负债账户则抵扣欠款）
+            // 0b. 若为转账（type == 2），同步扣减转出账户并增加转入账户（负债账户则抵扣欠款，自动跨币种汇率换算）
             if (type == 2) {
                 if (assetId > 0) {
                     AssetAccount fromAcc = db.assetAccountDao().getAssetByIdSync(assetId);
                     if (fromAcc != null) {
-                        double outDelta = amount + Math.max(0.0, t.transferFee);
+                        double baseDelta = com.example.budgetapp.util.ExchangeRateManager.convertAmountSync(
+                                getApplicationContext(), amount, t.currencySymbol, fromAcc.currencySymbol);
+                        double feeDelta = t.transferFee > 0.004
+                                ? com.example.budgetapp.util.ExchangeRateManager.convertAmountSync(
+                                getApplicationContext(), t.transferFee, t.currencySymbol, fromAcc.currencySymbol)
+                                : 0.0;
+                        t.assetAmount = baseDelta;
+                        double outDelta = baseDelta + feeDelta;
                         if (fromAcc.type == 0) fromAcc.amount -= outDelta;
                         else fromAcc.amount += outDelta;
                         db.assetAccountDao().update(fromAcc);
@@ -1738,9 +1739,12 @@ public class SelectToSpeakService extends AccessibilityService {
                 if (t.targetAssetId > 0 && t.targetAssetId != assetId) {
                     AssetAccount toAcc = db.assetAccountDao().getAssetByIdSync(t.targetAssetId);
                     if (toAcc != null) {
-                        if (toAcc.type == 0) toAcc.amount += amount;
+                        double inDelta = com.example.budgetapp.util.ExchangeRateManager.convertAmountSync(
+                                getApplicationContext(), amount, t.currencySymbol, toAcc.currencySymbol);
+                        t.targetAssetAmount = inDelta;
+                        if (toAcc.type == 0) toAcc.amount += inDelta;
                         else {
-                            toAcc.amount -= amount;
+                            toAcc.amount -= inDelta;
                             if (toAcc.amount < 0) toAcc.amount = 0;
                         }
                         db.assetAccountDao().update(toAcc);
@@ -1762,18 +1766,25 @@ public class SelectToSpeakService extends AccessibilityService {
                     }
                 }
                 if (existingTarget != null) {
-                    existingTarget.amount += amount;
+                    double targetDelta = com.example.budgetapp.util.ExchangeRateManager.convertAmountSync(
+                            getApplicationContext(), amount, t.currencySymbol, existingTarget.currencySymbol);
+                    existingTarget.amount += targetDelta;
                     db.assetAccountDao().update(existingTarget);
                 } else {
                     AssetAccount newTarget = new AssetAccount(targetObject, 0, liabilityLoanType);
                     newTarget.amount = amount;
+                    if (t.currencySymbol != null && !t.currencySymbol.isEmpty()) {
+                        newTarget.currencySymbol = t.currencySymbol;
+                    }
                     db.assetAccountDao().insert(newTarget);
                 }
             } else if (type == 0 && remark != null && !remark.isEmpty()) {
                 // 支出还款：检查备注是否匹配负债账户名称
                 AssetAccount liabilityAccount = db.assetAccountDao().getAssetByNameAndType(remark, 1);
                 if (liabilityAccount != null) {
-                    liabilityAccount.amount -= amount;
+                    double repayDelta = com.example.budgetapp.util.ExchangeRateManager.convertAmountSync(
+                            getApplicationContext(), amount, t.currencySymbol, liabilityAccount.currencySymbol);
+                    liabilityAccount.amount -= repayDelta;
                     if (liabilityAccount.amount <= 0) {
                         liabilityAccount.amount = 0;
                     }
@@ -1783,7 +1794,9 @@ public class SelectToSpeakService extends AccessibilityService {
                 // 收入收款：检查备注是否匹配借出账户名称
                 AssetAccount lentAccount = db.assetAccountDao().getAssetByNameAndType(remark, 2);
                 if (lentAccount != null) {
-                    lentAccount.amount -= amount;
+                    double collectDelta = com.example.budgetapp.util.ExchangeRateManager.convertAmountSync(
+                            getApplicationContext(), amount, t.currencySymbol, lentAccount.currencySymbol);
+                    lentAccount.amount -= collectDelta;
                     if (lentAccount.amount <= 0) {
                         lentAccount.amount = 0;
                     }
@@ -1791,19 +1804,36 @@ public class SelectToSpeakService extends AccessibilityService {
                 }
             }
 
-            // 2. 同步己方资产
-            if (assetId != 0) {
+            // 2. 同步己方资产（非转账）
+            if (type != 2 && assetId != 0) {
                 AssetAccount asset = db.assetAccountDao().getAssetByIdSync(assetId);
                 if (asset != null) {
+                    double delta = com.example.budgetapp.util.ExchangeRateManager.convertAmountSync(
+                            getApplicationContext(), amount, t.currencySymbol, asset.currencySymbol);
+                    t.assetAmount = delta;
                     if (asset.type == 0) {
-                        if (type == 1) asset.amount += amount;
-                        else asset.amount -= amount;
+                        if (type == 1) asset.amount += delta;
+                        else asset.amount -= delta;
                     } else if (asset.type == 1 || asset.type == 2) {
-                        if (type == 1) asset.amount -= amount;
-                        else asset.amount += amount;
+                        if (type == 1) asset.amount -= delta;
+                        else asset.amount += delta;
                     }
                     db.assetAccountDao().update(asset);
                 }
+            }
+
+            dao.insert(t);
+            com.example.budgetapp.util.BookkeepingToastHelper.show(
+                    getApplicationContext(), "无障碍自动记账", type, amount, category, subCategory,
+                    (remark != null && !remark.isEmpty()) ? remark : note);
+
+            // 【向量分类】保存即学习（FR-5.5）：异步入队，失败静默，不影响记账
+            try {
+                com.example.budgetapp.vector.VectorLearningQueue.get(getApplicationContext())
+                        .enqueueSaved(note, type, category, subCategory, pendingLearnSource, t.id,
+                                pendingSuggestedCat, pendingSuggestedSub);
+            } catch (Throwable e) {
+                Log.w("AutoTrackService", "enqueue vector sample failed", e);
             }
 
             // 👇👇👇 一键刷新所有桌面小组件 👇👇👇
@@ -2132,7 +2162,7 @@ public class SelectToSpeakService extends AccessibilityService {
                         // 排除空节点、重复的"支付成功"，以及带金钱符号的金额节点
                         if (!nextText.isEmpty() && !"支付成功".equals(nextText)
                                 && !nextText.contains("¥") && !nextText.contains("￥")) {
-                            merchantInfo = nextText; // 这里将完美抓取到“广东轻工职业技术大学”
+                            merchantInfo = nextText; // 这里将抓取到商户名称（如“示例校园食堂”）
                             break;
                         }
                     }
@@ -2172,7 +2202,7 @@ public class SelectToSpeakService extends AccessibilityService {
             // 【核心处理】：解决 Lambda 变量 final 限制，并构造记录标识
             final double finalAmount = amount;
 
-            // 拼接时间戳与商户名，如：03-20 17:59 广东轻工职业技术大学
+            // 拼接时间戳与商户名，如：03-20 17:59 示例商户
             SimpleDateFormat sdf = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault());
             final String recordIdentifier = sdf.format(new Date(now)) + " " + merchantInfo;
 
@@ -2908,7 +2938,7 @@ public class SelectToSpeakService extends AccessibilityService {
             lastRecordTime = now;
             lastContentSignature = signature;
 
-            // 【构造记录标识】：如 "04-08 14:17 佛山市南海区仙溪村麻辣烫店"
+            // 【构造记录标识】：如 "04-08 14:17 示例麻辣烫店"
             SimpleDateFormat sdf = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault());
             final String recordIdentifier = sdf.format(new Date(now)) + " " + finalPayee;
 

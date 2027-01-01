@@ -125,7 +125,7 @@ public class AutoAssetManager {
 
                     // 核心模糊匹配双向算法：
                     // 场景A: 抓取到的付款方式(text) 包含 资产名(asset.name)
-                    //        比如: text="中国银行储蓄卡(4260)", asset.name="中国银行"
+                    //        比如: text="中国银行储蓄卡(0000)", asset.name="中国银行"
                     // 场景B: 资产名(asset.name) 包含 抓取到的付款方式(text)
                     //        比如: text="零钱", asset.name="微信零钱"
                     if (text.contains(asset.name) || asset.name.contains(text)) {

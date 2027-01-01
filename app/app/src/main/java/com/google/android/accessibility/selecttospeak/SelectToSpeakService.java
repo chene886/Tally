@@ -1430,7 +1430,7 @@ public class SelectToSpeakService extends AccessibilityService {
                         // 排除空节点、重复的"支付成功"，以及带金钱符号的金额节点
                         if (!nextText.isEmpty() && !"支付成功".equals(nextText)
                                 && !nextText.contains("¥") && !nextText.contains("￥")) {
-                            merchantInfo = nextText; // 这里将完美抓取到“广东轻工职业技术大学”
+                            merchantInfo = nextText; // 这里将抓取到商户名称（如“示例校园食堂”）
                             break;
                         }
                     }
@@ -1470,7 +1470,7 @@ public class SelectToSpeakService extends AccessibilityService {
             // 【核心处理】：解决 Lambda 变量 final 限制，并构造记录标识
             final double finalAmount = amount;
 
-            // 拼接时间戳与商户名，如：03-20 17:59 广东轻工职业技术大学
+            // 拼接时间戳与商户名，如：03-20 17:59 示例商户
             SimpleDateFormat sdf = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault());
             final String recordIdentifier = sdf.format(new Date(now)) + " " + merchantInfo;
 
@@ -2245,7 +2245,7 @@ public class SelectToSpeakService extends AccessibilityService {
             lastRecordTime = now;
             lastContentSignature = signature;
 
-            // 【构造记录标识】：如 "04-08 14:17 佛山市南海区仙溪村麻辣烫店"
+            // 【构造记录标识】：如 "04-08 14:17 示例麻辣烫店"
             SimpleDateFormat sdf = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault());
             final String recordIdentifier = sdf.format(new Date(now)) + " " + finalPayee;
 
