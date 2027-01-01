@@ -96,6 +96,7 @@ import com.example.budgetapp.miuix.MiuixViewStyler
 import com.example.budgetapp.miuix.MiuixWallpaperGlass
 import com.example.budgetapp.miuix.miuixLiveGlass
 import com.example.budgetapp.util.AssetCategoryManager
+import com.example.budgetapp.securities.ThsSecuritiesSync
 import com.example.budgetapp.util.AssetIconHelper
 import com.example.budgetapp.util.AssistantConfig
 import com.example.budgetapp.util.ExchangeRateManager
@@ -307,6 +308,10 @@ class MiuixAssetsPage(
         val categoryFilterEnabled = remember(refreshRevision) { AssetCategoryManager.isEnabled(activity) }
         val assetCategories = remember(refreshRevision, categoryFilterEnabled) {
             if (categoryFilterEnabled) AssetCategoryManager.getCategories(activity).orEmpty() else emptyList()
+        }
+
+        LaunchedEffect(Unit) {
+            ThsSecuritiesSync.maybeAutoSync(activity)
         }
 
         LaunchedEffect(assetCategories) {
@@ -1003,6 +1008,25 @@ class MiuixAssetsPage(
                     item.installmentAmount
                 )
             }
+        } else if (item.id != 0 && item.id == ThsSecuritiesSync.boundAssetId(activity)) {
+            val profit = ThsSecuritiesSync.todayProfit(activity)
+            val pct = ThsSecuritiesSync.todayProfitPct(activity)
+            val syncTime = ThsSecuritiesSync.lastSyncTime(activity)
+            val profitText = if (isMasked) {
+                "今日 ${PrivacyMaskManager.MASK_TEXT}"
+            } else if (profit != null) {
+                val pctText = if (pct != null) String.format(Locale.CHINA, " (%+.2f%%)", pct) else ""
+                String.format(Locale.CHINA, "今日 %+.2f%s", profit, pctText)
+            } else {
+                "证券账户"
+            }
+            val timeText = if (syncTime > 0) {
+                " · 同步 " + java.text.SimpleDateFormat("HH:mm", Locale.CHINA)
+                    .format(java.util.Date(syncTime))
+            } else {
+                ""
+            }
+            profitText + timeText
         } else {
             item.assetCategory.orEmpty()
         }

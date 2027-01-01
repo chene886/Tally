@@ -415,6 +415,11 @@ fun MiuixSettingsScreen(
                                         )
                                         if (!localOnlyMode) {
                                             SuperArrow(
+                                                title = "证券账户同步（同花顺投资账本）",
+                                                summary = "官方 MCP 只读授权，同步证券总资产",
+                                                onClick = { MiuixSecuritiesSyncActivity.start(context) }
+                                            )
+                                            SuperArrow(
                                                 title = "WebDAV 云端备份",
                                                 onClick = { navState.push(MiuixSettingsRoute.WebdavSettings) }
                                             )

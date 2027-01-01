@@ -113,6 +113,22 @@
             android:theme="@style/Theme.BudgetApp.CardTransform" />
 
         <activity
+            android:name=".miuix.MiuixSecuritiesSyncActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.BudgetApp">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="budgetapp"
+                    android:host="oauth" />
+            </intent-filter>
+        </activity>
+
+        <activity
             android:name=".miuix.MiuixDuplicateCleanupActivity"
             android:exported="false"
             android:screenOrientation="portrait"
