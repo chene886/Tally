@@ -18,6 +18,8 @@ import com.example.budgetapp.database.AaLedgerDao;
 import com.example.budgetapp.database.AppDatabase;
 import com.example.budgetapp.database.AssetAccount;
 import com.example.budgetapp.database.AssetAccountDao;
+import com.example.budgetapp.database.AssetSubItem;
+import com.example.budgetapp.database.AssetSubItemManager;
 import com.example.budgetapp.database.BigItem;
 import com.example.budgetapp.database.BigItemDao;
 import com.example.budgetapp.database.Goal;
@@ -982,6 +984,105 @@ public class FinanceViewModel extends AndroidViewModel {
         });
     }
     
+
+    /**
+     * 子项级转移：端点可以是无子项的资产项（subId=0）或手动子项（subId>0），
+     * 支持同一资产项下子项互转、跨资产项子项互转、子项与无子项资产项互转。
+     * 证券持仓子项（source=1）由同步维护，不参与手动转移（调用方已过滤，此处再校验）。
+     * 转移后子项金额增减，父资产项按子项之和重算；流水沿用资产互转并标注子项名称。
+     */
+    public void transferEndpoints(AssetAccount fromAccount, int fromSubId,
+                                  AssetAccount toAccount, int toSubId,
+                                  double amount, double discount, String note) {
+        AppDatabase.databaseWriteExecutor.execute(() -> {
+            AppDatabase db = AppDatabase.getDatabase(getApplication());
+            AssetSubItem fromSub = null;
+            AssetSubItem toSub = null;
+            for (AssetSubItem sub : db.assetSubItemDao().getAllSync()) {
+                if (sub.id == fromSubId) fromSub = sub;
+                if (sub.id == toSubId) toSub = sub;
+            }
+            if ((fromSubId > 0 && (fromSub == null || fromSub.source == AssetSubItem.SOURCE_THS))
+                    || (toSubId > 0 && (toSub == null || toSub.source == AssetSubItem.SOURCE_THS))) {
+                return;
+            }
+            // 重新读父资产，避免用过期金额
+            AssetAccount from = db.assetAccountDao().getAssetByIdSync(fromAccount.id);
+            AssetAccount to = db.assetAccountDao().getAssetByIdSync(toAccount.id);
+            if (from == null || to == null) return;
+
+            double actualDeduct = amount - discount;
+            String fromSym = (from.currencySymbol != null && !from.currencySymbol.isEmpty())
+                    ? from.currencySymbol : "¥";
+            String toSym = (to.currencySymbol != null && !to.currencySymbol.isEmpty())
+                    ? to.currencySymbol : "¥";
+            boolean crossCurrency = !com.example.budgetapp.util.ExchangeRateManager
+                    .isSameCurrency(fromSym, toSym);
+            double converted = crossCurrency
+                    ? com.example.budgetapp.util.ExchangeRateManager.convertAmountSync(
+                            getApplication(), amount, fromSym, toSym)
+                    : amount;
+
+            // 转出：负债类金额增加，其余减少（与资产项转移口径一致）
+            double fromDelta = from.type == 1 ? actualDeduct : -actualDeduct;
+            if (fromSub != null) {
+                fromSub.amount += fromDelta;
+                fromSub.updatedAt = System.currentTimeMillis();
+                db.assetSubItemDao().update(fromSub);
+            } else {
+                from.amount += fromDelta;
+            }
+            // 转入
+            double toDelta = to.type == 1 ? -converted : converted;
+            if (toSub != null && toSub.id == (fromSub != null ? fromSub.id : -1)) {
+                // 同一子项自转已在 UI 拦截，这里兜底不处理
+                return;
+            }
+            if (toSub != null) {
+                toSub.amount += toDelta;
+                if (to.type == 1 && toSub.amount < 0) toSub.amount = 0;
+                toSub.updatedAt = System.currentTimeMillis();
+                db.assetSubItemDao().update(toSub);
+            } else {
+                to.amount += toDelta;
+                if (to.type == 1 && to.amount < 0) to.amount = 0;
+            }
+            from.updateTime = System.currentTimeMillis();
+            to.updateTime = System.currentTimeMillis();
+            assetDao.update(from);
+            if (to.id != from.id) assetDao.update(to);
+            // 父项金额按子项之和重算（同父项只算一次）
+            AssetSubItemManager.recomputeParent(db, from.id);
+            if (to.id != from.id) AssetSubItemManager.recomputeParent(db, to.id);
+
+            String fromLabel = from.name + (fromSub != null ? " / " + fromSub.name : "");
+            String toLabel = to.name + (toSub != null ? " / " + toSub.name : "");
+            Transaction transaction = new Transaction();
+            transaction.amount = actualDeduct;
+            transaction.type = 2;
+            transaction.category = "资产互转";
+            transaction.currencySymbol = fromSym;
+            if (crossCurrency) transaction.targetAssetAmount = converted;
+            transaction.ledgerId = LedgerManager.getDefaultLedgerIdSync(getApplication());
+            String noteContent = crossCurrency
+                    ? fromLabel + "(" + fromSym + String.format(java.util.Locale.CHINA, "%.2f", amount)
+                            + ") -> " + toLabel + "(" + toSym
+                            + String.format(java.util.Locale.CHINA, "%.2f", converted) + ")"
+                    : fromLabel + " -> " + toLabel;
+            if (discount > 0) {
+                noteContent += " (账单:" + amount + " 优惠:" + discount + ")";
+            }
+            transaction.note = noteContent + (note == null || note.isEmpty() ? "" : " | 备注: " + note);
+            transaction.date = System.currentTimeMillis();
+            transaction.assetId = from.id;
+            transaction.targetAssetId = to.id;
+            com.example.budgetapp.util.TagManager.autoPopulateTagsIfNeeded(getApplication(), transaction);
+            transactionDao.insert(transaction);
+            com.example.budgetapp.BackupManager.triggerAutoUploadIfEnabled(getApplication());
+            notifyWidgetUpdate();
+        });
+    }
+
 // ================= 新增：动态按需加载 API =================
 
     /**

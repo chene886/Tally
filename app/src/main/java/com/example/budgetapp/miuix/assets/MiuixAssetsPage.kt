@@ -960,6 +960,26 @@ class MiuixAssetsPage(
     ) {
         val colors = MiuixTheme.colorScheme
         val masked = PrivacyMaskManager.isMasked
+        // 排序方式持久化：manual 手动 / amount_desc / amount_asc / name
+        var sortMode by remember {
+            mutableStateOf(
+                assetDisplayPrefs.getString("subitem_sort_mode", "manual") ?: "manual"
+            )
+        }
+        val sortedSubItems = remember(subItems, sortMode) {
+            when (sortMode) {
+                "amount_desc" -> subItems.sortedByDescending { it.amount }
+                "amount_asc" -> subItems.sortedBy { it.amount }
+                "name" -> subItems.sortedBy { it.name.orEmpty() }
+                else -> subItems.sortedWith(compareBy({ it.sortOrder }, { it.id }))
+            }
+        }
+        val sortLabel = when (sortMode) {
+            "amount_desc" -> "金额↓"
+            "amount_asc" -> "金额↑"
+            "name" -> "名称"
+            else -> "手动"
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -967,6 +987,33 @@ class MiuixAssetsPage(
                 .background(colors.surfaceContainer.copy(alpha = 0.38f))
                 .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
+            if (subItems.size > 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = "排序：$sortLabel",
+                        fontSize = 12.sp,
+                        color = colors.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                sortMode = when (sortMode) {
+                                    "manual" -> "amount_desc"
+                                    "amount_desc" -> "amount_asc"
+                                    "amount_asc" -> "name"
+                                    else -> "manual"
+                                }
+                                assetDisplayPrefs.edit()
+                                    .putString("subitem_sort_mode", sortMode).apply()
+                            }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+            }
             if (subItems.isEmpty()) {
                 Text(
                     text = "暂无子项。添加子项后，该资产项金额将自动等于子项金额之和。",
@@ -975,8 +1022,13 @@ class MiuixAssetsPage(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
             } else {
-                subItems.forEach { sub ->
-                    AssetSubItemRow(item, sub, masked)
+                sortedSubItems.forEach { sub ->
+                    AssetSubItemRow(
+                        item, sub, masked,
+                        showMoveButtons = sortMode == "manual" &&
+                            sub.source == AssetSubItem.SOURCE_MANUAL,
+                        onMove = { dir -> moveSubItem(subItems, sub, dir) }
+                    )
                     Spacer(modifier = Modifier.height(10.dp))
                 }
             }
@@ -1008,7 +1060,13 @@ class MiuixAssetsPage(
     }
 
     @Composable
-    private fun AssetSubItemRow(item: AssetAccount, sub: AssetSubItem, masked: Boolean) {
+    private fun AssetSubItemRow(
+        item: AssetAccount,
+        sub: AssetSubItem,
+        masked: Boolean,
+        showMoveButtons: Boolean = false,
+        onMove: (Int) -> Unit = {},
+    ) {
         val colors = MiuixTheme.colorScheme
         val pct = if (item.amount != 0.0) sub.amount / item.amount * 100 else null
         // 同花顺持仓 note 编码：THS1|代码|股数|现价|今日盈亏|今日涨跌幅|持仓盈亏
@@ -1088,6 +1146,29 @@ class MiuixAssetsPage(
                         Text(text = subText, fontSize = 12.sp, color = subTextColor)
                     }
                 }
+                if (showMoveButtons) {
+                    Column {
+                        Text(
+                            text = "↑",
+                            fontSize = 14.sp,
+                            color = colors.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onMove(-1) }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                        Text(
+                            text = "↓",
+                            fontSize = 14.sp,
+                            color = colors.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onMove(1) }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
                         text = if (masked) {
@@ -1146,6 +1227,32 @@ class MiuixAssetsPage(
                     )
                 }
             }
+        }
+    }
+
+    /** 手动排序：与相邻子项交换 sortOrder 并持久化。 */
+    private fun moveSubItem(subItems: List<AssetSubItem>, sub: AssetSubItem, dir: Int) {
+        val ordered = subItems.sortedWith(compareBy({ it.sortOrder }, { it.id }))
+        val idx = ordered.indexOfFirst { it.id == sub.id }
+        val swapIdx = idx + dir
+        if (idx < 0 || swapIdx !in ordered.indices) return
+        val other = ordered[swapIdx]
+        AppDatabase.databaseWriteExecutor.execute {
+            val db = AppDatabase.getDatabase(activity)
+            // 归一化 sortOrder 后交换，避免历史 sortOrder 重复导致交换无效
+            ordered.forEachIndexed { i, s ->
+                if (s.sortOrder != i) {
+                    s.sortOrder = i
+                    db.assetSubItemDao().update(s)
+                }
+            }
+            val a = ordered[idx]
+            val b = ordered[swapIdx]
+            val tmp = a.sortOrder
+            a.sortOrder = b.sortOrder
+            b.sortOrder = tmp
+            db.assetSubItemDao().update(a)
+            db.assetSubItemDao().update(b)
         }
     }
 

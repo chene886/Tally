@@ -33,6 +33,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider
+import com.example.budgetapp.database.AppDatabase
+import com.example.budgetapp.database.AssetAccount
+import com.example.budgetapp.database.AssetSubItem
 import com.example.budgetapp.util.CurrencyUtils
 import com.example.budgetapp.util.ExchangeRateManager
 import com.example.budgetapp.util.HapticUtils
@@ -152,22 +155,42 @@ private fun MiuixAssetTransferScreen(
     val prefs = remember { context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE) }
     val isCurrencyEnabled = remember { prefs.getBoolean("enable_currency", false) }
 
-    val fromItems = remember(allAssets) {
+    // 转移端点：无子项的资产项整体 + 手动子项（证券持仓子项由同步维护，不参与）
+    val subItemsLive by remember {
+        AppDatabase.getDatabase(context).assetSubItemDao().getAllLive()
+    }.observeAsState(emptyList())
+    data class Endpoint(val asset: AssetAccount, val sub: AssetSubItem?, val label: String)
+    val endpoints = remember(allAssets, subItemsLive) {
+        val subsByAsset = subItemsLive.orEmpty().groupBy { it.assetId }
         buildList {
-            add("请选择转出账户")
             allAssets.forEach { acc ->
                 val sym = if (!acc.currencySymbol.isNullOrEmpty()) acc.currencySymbol else "¥"
-                add("${acc.name} ($sym${String.format(Locale.US, "%.2f", acc.amount)})")
+                val subs = subsByAsset[acc.id].orEmpty()
+                if (subs.isEmpty()) {
+                    add(Endpoint(acc, null, "${acc.name} ($sym${String.format(Locale.US, "%.2f", acc.amount)})"))
+                } else {
+                    subs.filter { it.source == AssetSubItem.SOURCE_MANUAL }.forEach { sub ->
+                        add(
+                            Endpoint(
+                                acc, sub,
+                                "${acc.name} / ${sub.name} ($sym${String.format(Locale.US, "%.2f", sub.amount)})"
+                            )
+                        )
+                    }
+                }
             }
         }
     }
-    val toItems = remember(allAssets) {
+    val fromItems = remember(endpoints) {
         buildList {
-            add("请选择转入账户")
-            allAssets.forEach { acc ->
-                val sym = if (!acc.currencySymbol.isNullOrEmpty()) acc.currencySymbol else "¥"
-                add("${acc.name} ($sym${String.format(Locale.US, "%.2f", acc.amount)})")
-            }
+            add("请选择转出账户/子项")
+            endpoints.forEach { add(it.label) }
+        }
+    }
+    val toItems = remember(endpoints) {
+        buildList {
+            add("请选择转入账户/子项")
+            endpoints.forEach { add(it.label) }
         }
     }
 
@@ -181,32 +204,36 @@ private fun MiuixAssetTransferScreen(
     var conversionHint by remember { mutableStateOf<String?>(null) }
     var prefillApplied by remember { mutableStateOf(false) }
 
-    LaunchedEffect(allAssets, prefillToAssetId) {
-        if (!prefillApplied && prefillToAssetId > 0 && allAssets.isNotEmpty()) {
+    LaunchedEffect(endpoints, prefillToAssetId) {
+        if (!prefillApplied && prefillToAssetId > 0 && endpoints.isNotEmpty()) {
             prefillApplied = true
-            val targetIdx = allAssets.indexOfFirst { it.id == prefillToAssetId }
+            val targetIdx = endpoints.indexOfFirst { it.asset.id == prefillToAssetId && it.sub == null }
             if (targetIdx >= 0) {
                 toIndex = targetIdx + 1
             }
             val defaultAssetId = com.example.budgetapp.util.AssistantConfig(context).defaultAssetId
-            val defIdx = allAssets.indexOfFirst { it.id == defaultAssetId && it.id != prefillToAssetId }
+            val defIdx = endpoints.indexOfFirst {
+                it.asset.id == defaultAssetId && it.sub == null && it.asset.id != prefillToAssetId
+            }
             if (defIdx >= 0) {
                 fromIndex = defIdx + 1
             } else {
-                val firstNormal = allAssets.indexOfFirst { it.type == 0 && it.id != prefillToAssetId }
+                val firstNormal = endpoints.indexOfFirst {
+                    it.asset.type == 0 && it.sub == null && it.asset.id != prefillToAssetId
+                }
                 if (firstNormal >= 0) fromIndex = firstNormal + 1
             }
         }
     }
 
     // 实时货币转换提示（只要转出与转入账户币种不同即显示，不再受 singleCurrencyMode 限制）
-    LaunchedEffect(fromIndex, toIndex, amountText, allAssets) {
+    LaunchedEffect(fromIndex, toIndex, amountText, endpoints) {
         if (fromIndex <= 0 || toIndex <= 0) {
             conversionHint = null
             return@LaunchedEffect
         }
-        val fromAcc = allAssets.getOrNull(fromIndex - 1)
-        val toAcc = allAssets.getOrNull(toIndex - 1)
+        val fromAcc = endpoints.getOrNull(fromIndex - 1)?.asset
+        val toAcc = endpoints.getOrNull(toIndex - 1)?.asset
         val amount = amountText.trim().toDoubleOrNull()
         if (fromAcc == null || toAcc == null || amount == null || amount <= 0.0) {
             conversionHint = null
@@ -334,12 +361,12 @@ private fun MiuixAssetTransferScreen(
                     onClick = {
                         if (fromIndex <= 0 || toIndex <= 0) {
                             HapticUtils.reject(hostView)
-                            Toast.makeText(context, "请选择转出和转入账户", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "请选择转出和转入账户/子项", Toast.LENGTH_SHORT).show()
                             return@TextButton
                         }
                         if (fromIndex == toIndex) {
                             HapticUtils.reject(hostView)
-                            Toast.makeText(context, "转出和转入账户不能相同", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "转出和转入不能相同", Toast.LENGTH_SHORT).show()
                             return@TextButton
                         }
                         val amount = amountText.trim().toDoubleOrNull()
@@ -363,14 +390,18 @@ private fun MiuixAssetTransferScreen(
                             }
                             discount = parsedDiscount
                         }
-                        val fromAccount = allAssets.getOrNull(fromIndex - 1)
-                        val toAccount = allAssets.getOrNull(toIndex - 1)
-                        if (fromAccount == null || toAccount == null) {
+                        val fromEndpoint = endpoints.getOrNull(fromIndex - 1)
+                        val toEndpoint = endpoints.getOrNull(toIndex - 1)
+                        if (fromEndpoint == null || toEndpoint == null) {
                             HapticUtils.reject(hostView)
                             Toast.makeText(context, "账户信息加载中，请重试", Toast.LENGTH_SHORT).show()
                             return@TextButton
                         }
-                        viewModel.transferAsset(fromAccount, toAccount, amount, discount, noteText.trim())
+                        viewModel.transferEndpoints(
+                            fromEndpoint.asset, fromEndpoint.sub?.id ?: 0,
+                            toEndpoint.asset, toEndpoint.sub?.id ?: 0,
+                            amount, discount, noteText.trim()
+                        )
                         HapticUtils.confirm(hostView)
                         Toast.makeText(context, "资产转移成功", Toast.LENGTH_SHORT).show()
                         onFinish()
