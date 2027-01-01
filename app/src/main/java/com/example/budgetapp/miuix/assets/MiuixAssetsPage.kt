@@ -377,7 +377,7 @@ class MiuixAssetsPage(
         // 选中具体分类标签时保持原来的平铺列表，不再分组。
         val showCategoryGroups = currentType == 0 && categoryFilterEnabled &&
             selectedCategoryFilter == "全部" && assetCategories.isNotEmpty()
-        val groupedAccounts = remember(filteredAccounts, assetCategories, showCategoryGroups, isCurrencyEnabled) {
+        val groupedAccounts = remember(filteredAccounts, allAccounts, assetCategories, showCategoryGroups, isCurrencyEnabled) {
             if (!showCategoryGroups) {
                 emptyList()
             } else {
@@ -393,7 +393,7 @@ class MiuixAssetsPage(
                     AssetCategoryGroup(
                         name = name,
                         accounts = accounts,
-                        totalText = formatCategoryTotal(accounts, isCurrencyEnabled)
+                        totalText = formatCategoryTotalWithShare(accounts, allAccounts, isCurrencyEnabled)
                     )
                 }
             }
@@ -569,7 +569,10 @@ class MiuixAssetsPage(
                                             isCurrencyEnabled = isCurrencyEnabled,
                                             isCustomBg = isCustomBg,
                                             hostView = hostView,
-                                            modifier = Modifier.animateItem()
+                                            modifier = Modifier.animateItem(),
+                                            shareText = if (currentType == 0 && categoryFilterEnabled &&
+                                                selectedCategoryFilter != "全部"
+                                            ) itemShareText(item, filteredAccounts) else null
                                         )
                                     }
                                 }
@@ -785,6 +788,7 @@ class MiuixAssetsPage(
         isCustomBg: Boolean,
         hostView: View,
         modifier: Modifier = Modifier,
+        shareText: String? = null,
     ) {
         if (item.type == 3) {
             InvestmentAssetCard(
@@ -792,6 +796,7 @@ class MiuixAssetsPage(
                 isDefault = item.id == defaultAssetId,
                 isCustomBg = isCustomBg,
                 modifier = modifier,
+                shareText = shareText,
                 onClick = { bounds ->
                     HapticUtils.tap(hostView, HapticUtils.Scope.BUTTON_ACTION)
                     MiuixAssetEditorActivity.startForEditFromBounds(activity, item, bounds)
@@ -808,6 +813,7 @@ class MiuixAssetsPage(
                 isCurrencyEnabled = isCurrencyEnabled,
                 isCustomBg = isCustomBg,
                 modifier = modifier,
+                shareText = shareText,
                 onClick = { bounds ->
                     HapticUtils.tap(hostView, HapticUtils.Scope.BUTTON_ACTION)
                     if (item.type == 4) {
@@ -916,7 +922,8 @@ class MiuixAssetsPage(
                             item = item,
                             isCurrencyEnabled = isCurrencyEnabled,
                             isCustomBg = isCustomBg,
-                            hostView = hostView
+                            hostView = hostView,
+                            shareText = itemShareText(item, group.accounts)
                         )
                     }
                 }
@@ -978,6 +985,7 @@ class MiuixAssetsPage(
         isCurrencyEnabled: Boolean,
         isCustomBg: Boolean,
         modifier: Modifier = Modifier,
+        shareText: String? = null,
         onClick: (CardSourceBounds?) -> Unit,
         onLongClick: () -> Unit,
     ) {
@@ -1030,6 +1038,11 @@ class MiuixAssetsPage(
         } else {
             item.assetCategory.orEmpty()
         }
+        val subtitleWithShare = when {
+            shareText.isNullOrEmpty() -> subtitle
+            subtitle.isEmpty() -> shareText
+            else -> "$subtitle · $shareText"
+        }
 
         val customColorArgb = resolveCustomColorArgb(item)
         val hasHighlight = isDefault || customColorArgb != null
@@ -1070,10 +1083,10 @@ class MiuixAssetsPage(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (subtitle.isNotEmpty()) {
+                    if (subtitleWithShare.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
-                            text = subtitle,
+                            text = subtitleWithShare,
                             fontSize = 12.sp,
                             color = if (hasHighlight) highlightTextColor.copy(alpha = 0.8f) else colors.onSurfaceVariantSummary,
                             maxLines = 1,
@@ -1127,6 +1140,7 @@ class MiuixAssetsPage(
         isDefault: Boolean,
         isCustomBg: Boolean,
         modifier: Modifier = Modifier,
+        shareText: String? = null,
         onClick: (CardSourceBounds?) -> Unit,
         onLongClick: () -> Unit,
     ) {
@@ -1180,6 +1194,8 @@ class MiuixAssetsPage(
                 item.expectedReturn
             )
         }
+        val infoTextWithShare =
+            if (shareText.isNullOrEmpty()) infoText else infoText + "\n" + shareText
 
         val customColorArgb = resolveCustomColorArgb(item)
         val hasHighlight = isDefault || customColorArgb != null
@@ -1207,7 +1223,7 @@ class MiuixAssetsPage(
                     Spacer(modifier = Modifier.width(12.dp))
                 }
                 Text(
-                    text = infoText,
+                    text = infoTextWithShare,
                     fontSize = 13.sp,
                     lineHeight = 20.sp,
                     color = textColor,
@@ -1401,6 +1417,74 @@ class MiuixAssetsPage(
                 if (cont.isActive) cont.resume(null)
             }
         })
+    }
+
+    /** 资产带符号金额：负债/分期为负，分期取剩余应还，与卡片显示一致。 */
+    private fun signedAssetValue(acc: AssetAccount): Double {
+        val value = if (acc.type == 4) acc.remainingAmount else acc.amount
+        return if (acc.type == 1 || acc.type == 4) -value else value
+    }
+
+    private fun currencySymbolOf(acc: AssetAccount): String =
+        if (!acc.currencySymbol.isNullOrEmpty()) acc.currencySymbol else "¥"
+
+    /**
+     * 分类总额 + 占总资产比例。分母与顶部汇总口径一致：全部计入总资产
+     * （isIncludedInTotal）的资产按币种带符号求和；分子为该分类计入总资产
+     * 部分（未计入总资产的资产不虚增占比）。多币种逐币种算比例，不混加；
+     * 分母为 0 时不显示比例。隐私遮罩时金额被遮、比例保留（标题行统一处理）。
+     */
+    private fun formatCategoryTotalWithShare(
+        accounts: List<AssetAccount>,
+        allAccounts: List<AssetAccount>,
+        isCurrencyEnabled: Boolean,
+    ): String {
+        val totals = TreeMap<String, Double>()
+        val includedTotals = HashMap<String, Double>()
+        for (acc in accounts) {
+            val symbol = currencySymbolOf(acc)
+            totals[symbol] = (totals[symbol] ?: 0.0) + signedAssetValue(acc)
+            if (acc.isIncludedInTotal) {
+                includedTotals[symbol] = (includedTotals[symbol] ?: 0.0) + signedAssetValue(acc)
+            }
+        }
+        if (totals.isEmpty()) return "0.00"
+        val grandTotals = HashMap<String, Double>()
+        for (acc in allAccounts) {
+            if (acc.isIncludedInTotal) {
+                val symbol = currencySymbolOf(acc)
+                grandTotals[symbol] = (grandTotals[symbol] ?: 0.0) + signedAssetValue(acc)
+            }
+        }
+        fun shareSuffix(symbol: String): String {
+            val denom = grandTotals[symbol] ?: 0.0
+            if (denom == 0.0) return ""
+            val pct = (includedTotals[symbol] ?: 0.0) / denom * 100
+            return String.format(Locale.CHINA, " · %.1f%%", pct)
+        }
+        if (totals.size == 1 && !isCurrencyEnabled) {
+            val (symbol, value) = totals.entries.first()
+            return String.format(Locale.CHINA, "%.2f", value) + shareSuffix(symbol)
+        }
+        return totals.entries.joinToString("  ") { (sym, v) ->
+            sym + String.format(Locale.CHINA, "%.2f", v) + shareSuffix(sym)
+        }
+    }
+
+    /**
+     * 资产项占所在分类总额的比例（同币种口径）。负债/负数按带符号金额计算，
+     * 在正资产分类中显示负占比（如「占分类 -12.3%」），负债分类中负债项为正占比；
+     * 分类同币种总额为 0 时不显示。
+     */
+    private fun itemShareText(item: AssetAccount, categoryAccounts: List<AssetAccount>): String? {
+        val symbol = currencySymbolOf(item)
+        var denom = 0.0
+        for (acc in categoryAccounts) {
+            if (currencySymbolOf(acc) == symbol) denom += signedAssetValue(acc)
+        }
+        if (denom == 0.0) return null
+        val pct = signedAssetValue(item) / denom * 100
+        return String.format(Locale.CHINA, "占分类 %.1f%%", pct)
     }
 
     /**
