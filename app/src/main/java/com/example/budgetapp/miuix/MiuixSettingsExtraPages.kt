@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.budgetapp.util.AssistantConfig
@@ -128,6 +130,14 @@ fun MiuixBackupRestorePage(
     onBack: () -> Unit,
     onAction: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    var hasBackupPassphrase by remember {
+        mutableStateOf(com.example.budgetapp.security.SecurityStore.hasBackupPassphrase(context))
+    }
+    var showPassphraseDialog by remember { mutableStateOf(false) }
+    var passphraseInput by remember { mutableStateOf("") }
+    var passphraseConfirm by remember { mutableStateOf("") }
+
     MiuixAdaptiveScaffold(title = "数据备份与恢复", onBack = onBack) { paddingValues, listState ->
         LazyColumn(
             state = listState,
@@ -148,6 +158,25 @@ fun MiuixBackupRestorePage(
                     SuperArrow(title = "导出账单 (Excel)", onClick = { onAction("export_excel") })
                     SuperArrow(title = "导入账单 (Excel)", onClick = { onAction("import_excel") })
                     SuperArrow(title = "导出账单模板 (CSV)", onClick = { onAction("export_template") })
+                }
+            }
+
+            item {
+                SmallTitle(text = "备份加密")
+                MiuixSubPageCard(modifier = Modifier.fillMaxWidth()) {
+                    SuperArrow(
+                        title = "备份口令",
+                        summary = if (hasBackupPassphrase) {
+                            "已设置 · 导出与 WebDAV 备份将加密（AES-256），导入时需输口令"
+                        } else {
+                            "未设置 · 备份为明文，拿到文件即可读全部账目，建议设置"
+                        },
+                        onClick = {
+                            passphraseInput = ""
+                            passphraseConfirm = ""
+                            showPassphraseDialog = true
+                        }
+                    )
                 }
             }
 
@@ -178,6 +207,76 @@ fun MiuixBackupRestorePage(
                     SuperArrow(title = "小米钱包 (xls)", onClick = { onAction("import_xiaomi") })
                     SuperArrow(title = "微信账单 (xlsx)", onClick = { onAction("import_wechat") })
                     SuperArrow(title = "支付宝账单 (CSV)", onClick = { onAction("import_alipay") })
+                }
+            }
+        }
+
+        WindowDialog(
+            show = showPassphraseDialog,
+            title = if (hasBackupPassphrase) "修改备份口令" else "设置备份口令",
+            summary = "设置后，导出的 Zip 与 WebDAV 备份都会用口令加密；" +
+                "在新设备导入时需要输入同一口令。口令遗忘将无法恢复加密备份，请妥善保管。" +
+                if (hasBackupPassphrase) "留空保存表示清除口令（之后备份恢复明文）。" else "",
+            onDismissRequest = { showPassphraseDialog = false }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextField(
+                    value = passphraseInput,
+                    onValueChange = { passphraseInput = it.replace("\r", "").replace("\n", "") },
+                    label = "备份口令（至少 6 位）",
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TextField(
+                    value = passphraseConfirm,
+                    onValueChange = { passphraseConfirm = it.replace("\r", "").replace("\n", "") },
+                    label = "再次输入确认",
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        text = "取消",
+                        onClick = { showPassphraseDialog = false },
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        text = "保存",
+                        onClick = {
+                            val pwd = passphraseInput
+                            when {
+                                pwd.isEmpty() && hasBackupPassphrase -> {
+                                    com.example.budgetapp.security.SecurityStore
+                                        .setBackupPassphrase(context, "")
+                                    hasBackupPassphrase = false
+                                    showPassphraseDialog = false
+                                    Toast.makeText(context, "备份口令已清除，之后备份为明文", Toast.LENGTH_LONG).show()
+                                }
+                                pwd.length < 6 -> Toast.makeText(
+                                    context, "口令至少 6 位", Toast.LENGTH_SHORT
+                                ).show()
+                                pwd != passphraseConfirm -> Toast.makeText(
+                                    context, "两次输入不一致", Toast.LENGTH_SHORT
+                                ).show()
+                                else -> {
+                                    com.example.budgetapp.security.SecurityStore
+                                        .setBackupPassphrase(context, pwd)
+                                    hasBackupPassphrase = true
+                                    showPassphraseDialog = false
+                                    Toast.makeText(context, "备份口令已设置，之后备份将加密", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColorsPrimary()
+                    )
                 }
             }
         }

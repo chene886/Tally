@@ -111,8 +111,15 @@ public class MainActivity extends AppCompatActivity {
             new ActivityResultContracts.OpenDocument(),
             uri -> {
                 if (uri != null) {
+                    importBackupZip(uri, null);
+                }
+            }
+    );
+
+    /** 导入 Zip 备份；加密备份口令缺失/错误时弹窗索取后重试。 */
+    private void importBackupZip(Uri uri, String backupPassphrase) {
                     try {
-                        BackupData data = BackupManager.importFromZip(this, uri);
+                        BackupData data = BackupManager.importFromZip(this, uri, backupPassphrase);
                         
                         int recordCount = 0;
                         int assetCount = 0;
@@ -143,13 +150,34 @@ public class MainActivity extends AppCompatActivity {
                             Toast.makeText(this, "备份文件中未发现数据", Toast.LENGTH_SHORT).show();
                         }
 
+                    } catch (com.example.budgetapp.security.BackupCrypto.BackupPasswordException e) {
+                        promptBackupPassphrase(uri, e.wrongPassword);
                     } catch (Exception e) {
                         e.printStackTrace();
                         Toast.makeText(this, "导入失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
                     }
-                }
-            }
-    );
+    }
+
+    private void promptBackupPassphrase(Uri uri, boolean wrongPassword) {
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setHint("备份口令");
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        android.widget.FrameLayout container = new android.widget.FrameLayout(this);
+        container.setPadding(pad, pad / 2, pad, 0);
+        container.addView(input);
+        new AlertDialog.Builder(this)
+                .setTitle("输入备份口令")
+                .setMessage(wrongPassword
+                        ? "口令不正确，请重新输入。该备份已加密，需要备份口令才能解密恢复。"
+                        : "该备份已加密，请输入设置备份时使用的口令。")
+                .setView(container)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("解密并导入", (dialog, which) ->
+                        importBackupZip(uri, input.getText().toString()))
+                .show();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {

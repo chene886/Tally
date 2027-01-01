@@ -124,6 +124,10 @@ dependencies {
     implementation("androidx.room:room-runtime:$roomVersion")
     annotationProcessor("androidx.room:room-compiler:$roomVersion") // Java 项目使用 annotationProcessor
 
+    // 2.1 SQLCipher 数据库加密（官方 sqlcipher-android，Room 2 走 SupportOpenHelperFactory）
+    implementation("net.zetetic:sqlcipher-android:4.22.0@aar")
+    implementation("androidx.sqlite:sqlite:2.7.0")
+
     // 3. ViewModel & LiveData
     implementation("androidx.lifecycle:lifecycle-viewmodel:2.7.0")
     implementation("androidx.lifecycle:lifecycle-livedata:2.7.0")

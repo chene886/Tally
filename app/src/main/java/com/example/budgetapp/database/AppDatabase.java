@@ -532,27 +532,64 @@ public abstract class AppDatabase extends RoomDatabase {
                     String dbName = com.example.budgetapp.util.DemoModeManager.isDemoMode(appContext)
                             ? "budget_demo_database"
                             : "budget_database";
-                    INSTANCE = Room.databaseBuilder(appContext,
-                                    AppDatabase.class, dbName)
-                            .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
-                            .addCallback(SQLITE_PERF_CALLBACK)
-                            .addMigrations(
-                                    MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
-                                    MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8,
-                                    MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
-                                    MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14,
-                                    MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17,
-                                    MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20,
-                                    MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
-                                    MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26,
-                                    MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29,
-                                    MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41
-                            )
-                            .build();
+                    // SQLCipher 加密：明文旧库在此完成保数据迁移；
+                    // 迁移失败时 factory 为 null，降级明文打开（不丢数据，下次重试）。
+                    // 注意：切勿加 fallbackToDestructiveMigration，加密改造不得触发清库。
+                    net.zetetic.database.sqlcipher.SupportOpenHelperFactory factory =
+                            com.example.budgetapp.security.DatabaseEncryptionManager
+                                    .prepareFactory(appContext, dbName);
+                    INSTANCE = buildDatabase(appContext, dbName, factory);
+                    if (factory != null) {
+                        try {
+                            // 强制打开验证加密库可用，成功后删除迁移明文备份
+                            INSTANCE.getOpenHelper().getWritableDatabase();
+                            com.example.budgetapp.security.DatabaseEncryptionManager
+                                    .confirmOpenAndCleanup(appContext, dbName);
+                        } catch (Throwable t) {
+                            try {
+                                INSTANCE.close();
+                            } catch (Throwable ignored) {
+                            }
+                            INSTANCE = null;
+                            if (com.example.budgetapp.security.DatabaseEncryptionManager
+                                    .rollbackToPlaintextIfBackupExists(appContext, dbName)) {
+                                INSTANCE = buildDatabase(appContext, dbName, null);
+                            } else {
+                                throw t instanceof RuntimeException
+                                        ? (RuntimeException) t
+                                        : new IllegalStateException("加密数据库打开失败", t);
+                            }
+                        }
+                    }
                 }
             }
         }
         return INSTANCE;
+    }
+
+    private static AppDatabase buildDatabase(
+            Context appContext, String dbName,
+            net.zetetic.database.sqlcipher.SupportOpenHelperFactory factory) {
+        RoomDatabase.Builder<AppDatabase> builder = Room.databaseBuilder(appContext,
+                        AppDatabase.class, dbName)
+                .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+                .addCallback(SQLITE_PERF_CALLBACK)
+                .addMigrations(
+                        MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
+                        MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8,
+                        MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
+                        MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14,
+                        MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17,
+                        MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20,
+                        MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
+                        MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26,
+                        MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29,
+                        MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41
+                );
+        if (factory != null) {
+            builder.openHelperFactory(factory);
+        }
+        return builder.build();
     }
 
     /**

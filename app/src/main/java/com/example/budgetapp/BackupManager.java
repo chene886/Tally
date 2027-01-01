@@ -115,10 +115,66 @@ public class BackupManager {
 
     public static void exportToZip(Context context, Uri uri, List<Transaction> transactions, List<AssetAccount> assets, List<Goal> goals) throws Exception {
         BackupData data = buildFullBackupData(context, transactions, assets, goals);
-        try (OutputStream outputStream = context.getContentResolver().openOutputStream(uri);
-             ZipOutputStream zos = new ZipOutputStream(outputStream)) {
-            writeFullBackupZip(context, zos, data);
+        try (OutputStream outputStream = context.getContentResolver().openOutputStream(uri)) {
+            OutputStream zipTarget = wrapBackupEncryptionIfEnabled(context, outputStream);
+            try (ZipOutputStream zos = new ZipOutputStream(zipTarget)) {
+                writeFullBackupZip(context, zos, data);
+            }
         }
+    }
+
+    /**
+     * 若已设置备份口令，把输出流包一层 AES-256-GCM 加密（整个 ZIP 加密）；
+     * 未设置口令时原样返回，导出明文备份（兼容旧行为）。
+     * 返回的加密流必须先于底层流关闭，GCM tag 才完整写出。
+     */
+    private static OutputStream wrapBackupEncryptionIfEnabled(Context context, OutputStream rawOut) throws Exception {
+        String passphrase = com.example.budgetapp.security.SecurityStore.getBackupPassphrase(context);
+        if (passphrase == null || passphrase.isEmpty()) {
+            if (com.example.budgetapp.security.SecurityStore.hasBackupPassphrase(context)) {
+                // 已设口令但本次解密失败：宁可报错也不能悄悄导出明文备份
+                throw new IllegalStateException("备份口令暂时无法读取，已中止导出以免生成明文备份，请稍后重试");
+            }
+            return rawOut;
+        }
+        return com.example.budgetapp.security.BackupCrypto.encryptStream(rawOut, passphrase);
+    }
+
+    /**
+     * 读取备份流：自动识别加密备份并解密到临时文件校验完整性后返回可读流；
+     * 明文旧备份原样返回（兼容）。口令优先用传入值，其次用本机已存口令；
+     * 缺失/错误时抛 BackupPasswordException 供上层弹窗索取后重试。
+     * 返回流关闭时自动删除解密临时文件。
+     */
+    private static InputStream openBackupStreamForRead(
+            Context context, InputStream rawIn, String providedPassphrase) throws Exception {
+        java.io.BufferedInputStream buffered = new java.io.BufferedInputStream(rawIn);
+        if (!com.example.budgetapp.security.BackupCrypto.isEncrypted(buffered)) {
+            return buffered;
+        }
+        String passphrase = providedPassphrase != null && !providedPassphrase.isEmpty()
+                ? providedPassphrase
+                : com.example.budgetapp.security.SecurityStore.getBackupPassphrase(context);
+        java.io.File tmp = new java.io.File(context.getCacheDir(),
+                "backup_decrypt_" + System.currentTimeMillis() + ".zip");
+        try {
+            com.example.budgetapp.security.BackupCrypto.decryptToFile(buffered, passphrase, tmp);
+        } catch (Exception e) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            throw e;
+        }
+        return new java.io.FileInputStream(tmp) {
+            @Override
+            public void close() throws java.io.IOException {
+                try {
+                    super.close();
+                } finally {
+                    //noinspection ResultOfMethodCallIgnored
+                    tmp.delete();
+                }
+            }
+        };
     }
 
     private static BackupData buildFullBackupData(Context context, List<Transaction> transactions, List<AssetAccount> assets, List<Goal> goals) {
@@ -577,7 +633,8 @@ public class BackupManager {
 
     private static boolean isExcludedPrefName(String prefName) {
         if (TextUtils.isEmpty(prefName)) return true;
-        return prefName.startsWith("demo_backup_")
+        return prefName.equals(com.example.budgetapp.security.SecurityStore.PREFS_NAME)
+                || prefName.startsWith("demo_backup_")
                 || prefName.startsWith("androidx.")
                 || prefName.startsWith("com.google.")
                 || prefName.startsWith("WebView")
@@ -633,7 +690,11 @@ public class BackupManager {
             for (Map.Entry<String, ?> existing : prefs.getAll().entrySet()) {
                 String k = existing.getKey();
                 Object v = existing.getValue();
-                if (isDeviceBoundSecretKey(prefName, k) && v instanceof String && !((String) v).isEmpty()) {
+                if (v instanceof String && !((String) v).isEmpty()
+                        && (isDeviceBoundSecretKey(prefName, k)
+                        || com.example.budgetapp.util.SecurePrefsHelper.isEncryptedValue((String) v))) {
+                    // 本机 Keystore 绑定凭据（AI Key / WebDAV 密码 / 同花顺 Token 等）
+                    // 不随备份恢复覆盖清零
                     preservedSecrets.put(k, (String) v);
                 }
             }
@@ -766,8 +827,14 @@ public class BackupManager {
         return com.example.budgetapp.backup.importers.ThirdPartyBillImporters.importFromBeeCount(context, uri, allAssets);
     }
     public static BackupData importFromZip(Context context, Uri uri) throws Exception {
+        return importFromZip(context, uri, null);
+    }
+
+    /** @param backupPassphrase 用户弹窗输入的备份口令；null 时用本机已存口令，明文备份忽略 */
+    public static BackupData importFromZip(Context context, Uri uri, String backupPassphrase) throws Exception {
          try (InputStream inputStream = context.getContentResolver().openInputStream(uri);
-             ZipInputStream zis = new ZipInputStream(inputStream)) {
+             InputStream backupStream = openBackupStreamForRead(context, inputStream, backupPassphrase);
+             ZipInputStream zis = new ZipInputStream(backupStream)) {
             return readAndRestoreFullBackupZip(context, zis, true);
         }
     }
@@ -1373,9 +1440,11 @@ public class BackupManager {
             java.io.File dataTmpFile = new java.io.File(appCtx.getCacheDir(), "webdav_data_upload_" + System.currentTimeMillis() + ".zip");
             try {
                 try (java.io.FileOutputStream fos = new java.io.FileOutputStream(dataTmpFile);
-                     java.io.BufferedOutputStream bos = new java.io.BufferedOutputStream(fos);
-                     ZipOutputStream zos = new ZipOutputStream(bos)) {
-                    writeDataOnlyBackupZip(appCtx, zos, data);
+                     java.io.BufferedOutputStream bos = new java.io.BufferedOutputStream(fos)) {
+                    OutputStream zipTarget = wrapBackupEncryptionIfEnabled(appCtx, bos);
+                    try (ZipOutputStream zos = new ZipOutputStream(zipTarget)) {
+                        writeDataOnlyBackupZip(appCtx, zos, data);
+                    }
                 }
                 putFileToWebDavAtomic(dirUrlStr, encodedAuth, WEBDAV_DATA_FILE, WEBDAV_DATA_TMP_FILE, dataTmpFile);
                 SharedPreferences.Editor successEditor = prefs.edit()
@@ -1402,9 +1471,11 @@ public class BackupManager {
                 try {
                     boolean hasMediaEntries;
                     try (java.io.FileOutputStream fos = new java.io.FileOutputStream(mediaTmpFile);
-                         java.io.BufferedOutputStream bos = new java.io.BufferedOutputStream(fos);
-                         ZipOutputStream zos = new ZipOutputStream(bos)) {
-                        hasMediaEntries = writeMediaOnlyBackupZip(appCtx, zos);
+                         java.io.BufferedOutputStream bos = new java.io.BufferedOutputStream(fos)) {
+                        OutputStream zipTarget = wrapBackupEncryptionIfEnabled(appCtx, bos);
+                        try (ZipOutputStream zos = new ZipOutputStream(zipTarget)) {
+                            hasMediaEntries = writeMediaOnlyBackupZip(appCtx, zos);
+                        }
                     }
                     if (hasMediaEntries && mediaTmpFile.length() > 0) {
                         putFileToWebDavAtomic(dirUrlStr, encodedAuth, WEBDAV_MEDIA_FILE, WEBDAV_MEDIA_TMP_FILE, mediaTmpFile);
@@ -1609,6 +1680,11 @@ public class BackupManager {
     // WebDAV 备份下载与同步（兼容老版单文件包 & 新版数据/媒体分离包）
     // ============================================================================================
     public static BackupData downloadFromWebDAV(Context context, String webdavUrl, String username, String password) throws Exception {
+        return downloadFromWebDAV(context, webdavUrl, username, password, null);
+    }
+
+    /** @param backupPassphrase 用户弹窗输入的备份口令；null 时用本机已存口令，明文备份忽略 */
+    public static BackupData downloadFromWebDAV(Context context, String webdavUrl, String username, String password, String backupPassphrase) throws Exception {
         Context appCtx = context.getApplicationContext();
         String dirUrlStr = webdavUrl.trim();
         if (!dirUrlStr.endsWith("/")) dirUrlStr += "/";
@@ -1638,7 +1714,8 @@ public class BackupManager {
             }
 
             try (InputStream inputStream = conn.getInputStream();
-                 ZipInputStream zis = new ZipInputStream(inputStream)) {
+                 InputStream backupStream = openBackupStreamForRead(appCtx, inputStream, backupPassphrase);
+                 ZipInputStream zis = new ZipInputStream(backupStream)) {
                 restoredData = readAndRestoreFullBackupZip(appCtx, zis, true);
             }
         } finally {
@@ -1658,7 +1735,8 @@ public class BackupManager {
             if (mediaCode >= 200 && mediaCode < 300) {
                 restoreDepth.incrementAndGet();
                 try (InputStream mis = mediaConn.getInputStream();
-                     ZipInputStream mzis = new ZipInputStream(mis)) {
+                     InputStream mediaStream = openBackupStreamForRead(appCtx, mis, backupPassphrase);
+                     ZipInputStream mzis = new ZipInputStream(mediaStream)) {
                     restoreMediaOnlyZip(appCtx, mzis);
                 } finally {
                     restoreDepth.decrementAndGet();

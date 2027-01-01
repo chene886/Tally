@@ -877,6 +877,9 @@ internal fun MiuixWebdavScreen(activity: ComponentActivity, onBack: () -> Unit) 
     var isUploading by remember { mutableStateOf(false) }
     var isSyncing by remember { mutableStateOf(false) }
     var showSyncConfirm by remember { mutableStateOf(false) }
+    var showBackupPwdDialog by remember { mutableStateOf(false) }
+    var backupPwdInput by remember { mutableStateOf("") }
+    var backupPwdWrong by remember { mutableStateOf(false) }
 
     val isPlainHttp = remember(url) {
         url.trim().lowercase().startsWith("http://")
@@ -898,6 +901,61 @@ internal fun MiuixWebdavScreen(activity: ComponentActivity, onBack: () -> Unit) 
             lastError.isNotBlank() -> "$base · 提示：$lastError"
             else -> base
         }
+    }
+
+
+    // WebDAV 同步执行体；backupPassphrase 为弹窗输入的备份口令，null 时用本机已存口令
+    fun runWebDavSync(backupPassphrase: String?) {
+                    isSyncing = true
+                    val u = url.trim(); val usr = username.trim(); val pwd = password.trim()
+                    val appCtx = activity.applicationContext
+                    com.example.budgetapp.util.AppExecutors.runOnNetwork {
+                        try {
+                            val data = com.example.budgetapp.BackupManager.downloadFromWebDAV(appCtx, u, usr, pwd, backupPassphrase)
+                            val db = AppDatabase.getDatabase(appCtx)
+                            com.example.budgetapp.BackupManager.runWithAutoSyncSuppressed {
+                                db.runInTransaction {
+                                    db.transactionDao().deleteAll()
+                                    db.goalDao().deleteAll()
+                                    db.assetAccountDao().getAllAssetsSync()?.forEach {
+                                        db.assetAccountDao().delete(it)
+                                    }
+                                    if (!data.records.isNullOrEmpty()) {
+                                        db.transactionDao().insertAll(data.records)
+                                    }
+                                    data.assets?.forEach { db.assetAccountDao().insert(it) }
+                                    if (!data.goals.isNullOrEmpty()) {
+                                        db.goalDao().insertAll(data.goals)
+                                    }
+                                }
+                            }
+                            activity.runOnUiThread {
+                                if (activity.isDestroyed || activity.isFinishing) return@runOnUiThread
+                                syncDirty = false
+                                lastError = ""
+                                isSyncing = false
+                                Toast.makeText(
+                                    activity,
+                                    "✅ 数据同步成功！请重启应用生效（新设备需重填 AI Key 与 WebDAV 密码）。",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        } catch (e: com.example.budgetapp.security.BackupCrypto.BackupPasswordException) {
+                                activity.runOnUiThread {
+                                    if (activity.isDestroyed || activity.isFinishing) return@runOnUiThread
+                                    isSyncing = false
+                                    backupPwdWrong = e.wrongPassword
+                                    backupPwdInput = ""
+                                    showBackupPwdDialog = true
+                                }
+                            } catch (e: Exception) {
+                                activity.runOnUiThread {
+                                    if (activity.isDestroyed || activity.isFinishing) return@runOnUiThread
+                                    isSyncing = false
+                                    Toast.makeText(activity, "❌ 同步失败: ${e.message}", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                    }
     }
 
     MiuixSubPageScaffold(title = "WebDAV 云端备份", onBack = onBack) { paddingValues, listState ->
@@ -1093,52 +1151,53 @@ internal fun MiuixWebdavScreen(activity: ComponentActivity, onBack: () -> Unit) 
                     text = "确认同步",
                     onClick = {
                         showSyncConfirm = false
-                        isSyncing = true
-                        val u = url.trim(); val usr = username.trim(); val pwd = password.trim()
-                        val appCtx = activity.applicationContext
-                        com.example.budgetapp.util.AppExecutors.runOnNetwork {
-                            try {
-                                val data = com.example.budgetapp.BackupManager.downloadFromWebDAV(appCtx, u, usr, pwd)
-                                val db = AppDatabase.getDatabase(appCtx)
-                                com.example.budgetapp.BackupManager.runWithAutoSyncSuppressed {
-                                    db.runInTransaction {
-                                        db.transactionDao().deleteAll()
-                                        db.goalDao().deleteAll()
-                                        db.assetAccountDao().getAllAssetsSync()?.forEach {
-                                            db.assetAccountDao().delete(it)
-                                        }
-                                        if (!data.records.isNullOrEmpty()) {
-                                            db.transactionDao().insertAll(data.records)
-                                        }
-                                        data.assets?.forEach { db.assetAccountDao().insert(it) }
-                                        if (!data.goals.isNullOrEmpty()) {
-                                            db.goalDao().insertAll(data.goals)
-                                        }
-                                    }
-                                }
-                                activity.runOnUiThread {
-                                    if (activity.isDestroyed || activity.isFinishing) return@runOnUiThread
-                                    syncDirty = false
-                                    lastError = ""
-                                    isSyncing = false
-                                    Toast.makeText(
-                                        activity,
-                                        "✅ 数据同步成功！请重启应用生效（新设备需重填 AI Key 与 WebDAV 密码）。",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            } catch (e: Exception) {
-                                activity.runOnUiThread {
-                                    if (activity.isDestroyed || activity.isFinishing) return@runOnUiThread
-                                    isSyncing = false
-                                    Toast.makeText(activity, "❌ 同步失败: ${e.message}", Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        }
+                        runWebDavSync(null)
                     },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.textButtonColorsPrimary()
                 )
+            }
+        }
+
+        WindowDialog(
+            show = showBackupPwdDialog,
+            title = "输入备份口令",
+            summary = if (backupPwdWrong) {
+                "口令不正确，请重新输入。云端备份已加密，需要备份口令才能解密恢复。"
+            } else {
+                "云端备份已加密，请输入设置备份时使用的口令。"
+            },
+            onDismissRequest = { showBackupPwdDialog = false }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextField(
+                    value = backupPwdInput,
+                    onValueChange = { backupPwdInput = it.replace("\r", "").replace("\n", "") },
+                    label = "备份口令",
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        text = "取消",
+                        onClick = { showBackupPwdDialog = false },
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        text = "解密并同步",
+                        onClick = {
+                            val input = backupPwdInput
+                            showBackupPwdDialog = false
+                            runWebDavSync(input)
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColorsPrimary()
+                    )
+                }
             }
         }
     }
