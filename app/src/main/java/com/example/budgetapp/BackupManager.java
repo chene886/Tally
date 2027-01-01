@@ -851,6 +851,8 @@ public class BackupManager {
             if (item.name == null) item.name = "";
             if (item.note == null) item.note = "";
             if (item.sourceKey == null) item.sourceKey = "";
+            if (item.customColorHex == null) item.customColorHex = "";
+            if (item.svgIcon == null) item.svgIcon = "";
             db.assetSubItemDao().insert(item);
             parents.add(newAssetId);
         }

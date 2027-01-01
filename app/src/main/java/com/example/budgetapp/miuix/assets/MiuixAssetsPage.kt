@@ -1041,29 +1041,51 @@ class MiuixAssetsPage(
         } else {
             sub.note.orEmpty()
         }
+        val tintArgb = resolveSubItemColorArgb(sub)
+        val mainTextColor = when {
+            tintArgb == null -> colors.onSurface
+            ColorUtils.calculateLuminance(tintArgb) > 0.40 -> Color(0xFF111111)
+            else -> Color.White
+        }
+        val subTextColor = if (tintArgb == null) {
+            colors.onSurfaceVariantSummary
+        } else {
+            mainTextColor.copy(alpha = 0.8f)
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
                 .then(
-                    if (sub.source == AssetSubItem.SOURCE_MANUAL) {
-                        Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { showSubItemDialog(item, sub) }
+                    if (tintArgb != null) {
+                        Modifier.background(Color(tintArgb).copy(alpha = 0.85f))
                     } else {
                         Modifier
                     }
                 )
+                .then(
+                    if (sub.source == AssetSubItem.SOURCE_MANUAL) {
+                        Modifier.clickable { showSubItemDialog(item, sub) }
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(horizontal = 10.dp, vertical = 8.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth()) {
+                if (AssetIconHelper.hasSvgIcon(sub.svgIcon)) {
+                    AssetSvgIconView(svg = sub.svgIcon, modifier = Modifier.size(24.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = sub.name.orEmpty(),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = colors.onSurface
+                        color = mainTextColor
                     )
                     if (subText.isNotEmpty()) {
-                        Text(text = subText, fontSize = 12.sp, color = colors.onSurfaceVariantSummary)
+                        Text(text = subText, fontSize = 12.sp, color = subTextColor)
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
@@ -1075,7 +1097,7 @@ class MiuixAssetsPage(
                         },
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = colors.onSurface
+                        color = mainTextColor
                     )
                     if (change != null || todayPct != null) {
                         val label = if (todayProfit != null) "今日" else "持仓盈亏"
@@ -1105,7 +1127,7 @@ class MiuixAssetsPage(
                         Text(
                             text = String.format(Locale.CHINA, "占该项 %.1f%%", pct),
                             fontSize = 12.sp,
-                            color = colors.onSurfaceVariantSummary
+                            color = subTextColor
                         )
                     }
                 }
@@ -1151,9 +1173,31 @@ class MiuixAssetsPage(
             hint = "备注（可选）"
             setText(existing?.note.orEmpty())
         }
+        // 颜色选择与资产项同口径：默认/红色/绿色/自定义HEX
+        val colorOptions = listOf("默认颜色", "红色背景", "绿色背景", "自定义")
+        val colorSpinner = android.widget.Spinner(activity).apply {
+            adapter = android.widget.ArrayAdapter(
+                activity, android.R.layout.simple_spinner_dropdown_item, colorOptions
+            )
+            setSelection((existing?.colorType ?: 0).coerceIn(0, colorOptions.lastIndex))
+        }
+        val hexInput = android.widget.EditText(activity).apply {
+            hint = "自定义颜色（示例：#4A90E2，选「自定义」时填）"
+            setText(existing?.customColorHex.orEmpty())
+        }
+        // 图标与资产项同口径：粘贴 SVG 代码
+        val svgInput = android.widget.EditText(activity).apply {
+            hint = "SVG 图标代码（可选，粘贴 SVG 即可）"
+            minLines = 2
+            maxLines = 4
+            setText(existing?.svgIcon.orEmpty())
+        }
         layout.addView(nameInput)
         layout.addView(amountInput)
         layout.addView(noteInput)
+        layout.addView(colorSpinner)
+        layout.addView(hexInput)
+        layout.addView(svgInput)
         val builder = android.app.AlertDialog.Builder(activity)
             .setTitle(if (existing == null) "添加子项" else "编辑子项")
             .setMessage("有子项时，「${item.name.orEmpty()}」金额自动等于子项金额之和。")
@@ -1167,14 +1211,41 @@ class MiuixAssetsPage(
                     return@setPositiveButton
                 }
                 val note = noteInput.text.toString().trim()
+                val colorType = colorSpinner.selectedItemPosition
+                var customHex = ""
+                if (colorType == 3) {
+                    val raw = hexInput.text.toString().trim()
+                    val normalized = if (raw.startsWith("#")) raw else "#$raw"
+                    try {
+                        AndroidColor.parseColor(normalized)
+                        customHex = normalized
+                    } catch (_: Exception) {
+                        Toast.makeText(
+                            activity, "自定义色值格式不正确（示例：#4A90E2）", Toast.LENGTH_SHORT
+                        ).show()
+                        return@setPositiveButton
+                    }
+                }
+                val svgIcon = AssetIconHelper.normalizeSvg(svgInput.text.toString())
+                if (svgIcon.isNotEmpty() &&
+                    AssetIconHelper.createSvgDrawable(activity, svgIcon) == null
+                ) {
+                    Toast.makeText(activity, "SVG 解析失败，请检查代码", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
                 AppDatabase.databaseWriteExecutor.execute {
                     val db = AppDatabase.getDatabase(activity)
                     if (existing == null) {
-                        AssetSubItemManager.addManual(db, item.id, name, amount, note)
+                        AssetSubItemManager.addManual(
+                            db, item.id, name, amount, note, colorType, customHex, svgIcon
+                        )
                     } else {
                         existing.name = name
                         existing.amount = amount
                         existing.note = note
+                        existing.colorType = colorType
+                        existing.customColorHex = customHex
+                        existing.svgIcon = svgIcon
                         AssetSubItemManager.updateManual(db, existing)
                     }
                 }
@@ -1802,6 +1873,19 @@ class MiuixAssetsPage(
                 AssetIconHelper.bindSvgIcon(iv, svg)
             }
         )
+    }
+
+    private fun resolveSubItemColorArgb(sub: AssetSubItem): Int? {
+        return when (sub.colorType) {
+            1 -> MiuixViewStyler.resolveColor(activity, R.color.income_red)
+            2 -> MiuixViewStyler.resolveColor(activity, R.color.expense_green)
+            3 -> try {
+                AndroidColor.parseColor(sub.customColorHex)
+            } catch (_: Exception) {
+                null
+            }
+            else -> null
+        }
     }
 
     private fun resolveCustomColorArgb(item: AssetAccount): Int? {

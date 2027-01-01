@@ -28,10 +28,19 @@ public final class AssetSubItemManager {
     }
 
     public static void addManual(AppDatabase db, int assetId, String name, double amount, String note) {
+        addManual(db, assetId, name, amount, note, 0, "", "");
+    }
+
+    public static void addManual(AppDatabase db, int assetId, String name, double amount, String note,
+                                 int colorType, String customColorHex, String svgIcon) {
         List<AssetSubItem> existing = db.assetSubItemDao().getByAssetSync(assetId);
         int order = existing.isEmpty() ? 0 : existing.get(existing.size() - 1).sortOrder + 1;
-        db.assetSubItemDao().insert(new AssetSubItem(
-                assetId, name, amount, note, order, AssetSubItem.SOURCE_MANUAL));
+        AssetSubItem item = new AssetSubItem(
+                assetId, name, amount, note, order, AssetSubItem.SOURCE_MANUAL);
+        item.colorType = colorType;
+        item.customColorHex = customColorHex != null ? customColorHex : "";
+        item.svgIcon = svgIcon != null ? svgIcon : "";
+        db.assetSubItemDao().insert(item);
         recomputeParent(db, assetId);
     }
 

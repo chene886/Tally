@@ -13,7 +13,7 @@ import java.util.concurrent.Executors;
 @Database(entities = {Transaction.class, AssetAccount.class, Goal.class, RecurringRule.class,
         CategoryVector.class, CategoryAnchor.class, LedgerEntity.class,
         LedgerMemberEntity.class, SplitExpenseEntity.class, PendingOpEntity.class, BigItem.class,
-        AssetSubItem.class}, version = 42, exportSchema = true)
+        AssetSubItem.class}, version = 43, exportSchema = true)
 public abstract class AppDatabase extends RoomDatabase {
 
     public abstract TransactionDao transactionDao();
@@ -520,6 +520,18 @@ public abstract class AppDatabase extends RoomDatabase {
         }
     };
 
+
+    // 【子项颜色/图标】42 -> 43：asset_sub_items 加 colorType/customColorHex/svgIcon，
+    // 与资产项同口径；分类大卡片不做颜色/图标定制。
+    static final Migration MIGRATION_42_43 = new Migration(42, 43) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE `asset_sub_items` ADD COLUMN `colorType` INTEGER NOT NULL DEFAULT 0");
+            database.execSQL("ALTER TABLE `asset_sub_items` ADD COLUMN `customColorHex` TEXT");
+            database.execSQL("ALTER TABLE `asset_sub_items` ADD COLUMN `svgIcon` TEXT");
+        }
+    };
+
     private static void ensureDefaultLedgerRow(@NonNull SupportSQLiteDatabase db) {
         try (android.database.Cursor c = db.query("SELECT COUNT(*) FROM `ledgers`")) {
             if (c.moveToFirst() && c.getInt(0) == 0) {
@@ -610,7 +622,7 @@ public abstract class AppDatabase extends RoomDatabase {
                         MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
                         MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26,
                         MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29,
-                        MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41, MIGRATION_41_42
+                        MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41, MIGRATION_41_42, MIGRATION_42_43
                 );
         if (factory != null) {
             builder.openHelperFactory(factory);
