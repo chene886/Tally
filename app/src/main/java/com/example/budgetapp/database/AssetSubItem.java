@@ -1,6 +1,7 @@
 package com.example.budgetapp.database;
 
 import androidx.room.Entity;
+import androidx.room.Ignore;
 import androidx.room.Index;
 import androidx.room.PrimaryKey;
 
@@ -35,6 +36,7 @@ public class AssetSubItem {
     public AssetSubItem() {
     }
 
+    @Ignore
     public AssetSubItem(int assetId, String name, double amount, String note, int sortOrder, int source) {
         this.assetId = assetId;
         this.name = name != null ? name : "";
