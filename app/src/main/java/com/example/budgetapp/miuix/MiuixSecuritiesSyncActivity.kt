@@ -101,6 +101,8 @@ private fun MiuixSecuritiesSyncScreen(onBack: () -> Unit) {
     val connected = remember(refreshTick) { ThsSecuritiesSync.isConnected(context) }
     val lastSync = remember(refreshTick) { ThsSecuritiesSync.lastSyncTime(context) }
     val lastError = remember(refreshTick) { ThsSecuritiesSync.lastError(context) }
+    val diagnostic = remember(refreshTick) { ThsSecuritiesSync.lastDiagnostic(context) }
+    var showDiagnostic by remember { mutableStateOf(false) }
     val boundId = remember(refreshTick) { ThsSecuritiesSync.boundAssetId(context) }
     val todayProfit = remember(refreshTick) { ThsSecuritiesSync.todayProfit(context) }
     val todayPct = remember(refreshTick) { ThsSecuritiesSync.todayProfitPct(context) }
@@ -186,6 +188,38 @@ private fun MiuixSecuritiesSyncScreen(onBack: () -> Unit) {
                             fontSize = 12.sp,
                             color = androidx.compose.ui.graphics.Color(0xFFE53935)
                         )
+                    }
+                    if (diagnostic.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row {
+                            TextButton(
+                                text = if (showDiagnostic) "收起诊断信息" else "查看诊断信息",
+                                onClick = { showDiagnostic = !showDiagnostic }
+                            )
+                            Spacer(modifier = Modifier.padding(horizontal = 6.dp))
+                            TextButton(
+                                text = "复制诊断信息",
+                                onClick = {
+                                    val clipboard = context.getSystemService(
+                                        android.content.Context.CLIPBOARD_SERVICE
+                                    ) as android.content.ClipboardManager
+                                    clipboard.setPrimaryClip(
+                                        android.content.ClipData.newPlainText(
+                                            "ths-mcp-diagnostic", diagnostic
+                                        )
+                                    )
+                                    toast("诊断信息已复制，可粘贴发回定位（数值已打码）")
+                                }
+                            )
+                        }
+                        if (showDiagnostic) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = diagnostic,
+                                fontSize = 11.sp,
+                                color = colors.onSurfaceVariantSummary
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(12.dp))
                     Row {
