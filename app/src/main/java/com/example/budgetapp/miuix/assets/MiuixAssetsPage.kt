@@ -961,7 +961,7 @@ class MiuixAssetsPage(
         val colors = MiuixTheme.colorScheme
         val masked = PrivacyMaskManager.isMasked
         // 排序方式持久化：manual 手动 / amount_desc / amount_asc / name
-        var sortMode by remember {
+        val sortMode by remember {
             mutableStateOf(
                 assetDisplayPrefs.getString("subitem_sort_mode", "manual") ?: "manual"
             )
@@ -974,44 +974,11 @@ class MiuixAssetsPage(
                 else -> subItems.sortedWith(compareBy({ !it.pinned }, { it.sortOrder }, { it.id }))
             }
         }
-        val sortLabel = when (sortMode) {
-            "amount_desc" -> "金额↓"
-            "amount_asc" -> "金额↑"
-            "name" -> "名称"
-            else -> "手动"
-        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp)
         ) {
-            if (subItems.size > 1) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        text = "排序：$sortLabel",
-                        fontSize = 12.sp,
-                        color = colors.primary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable {
-                                sortMode = when (sortMode) {
-                                    "manual" -> "amount_desc"
-                                    "amount_desc" -> "amount_asc"
-                                    "amount_asc" -> "name"
-                                    else -> "manual"
-                                }
-                                assetDisplayPrefs.edit()
-                                    .putString("subitem_sort_mode", sortMode).apply()
-                            }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-            }
             if (subItems.isEmpty()) {
                 Text(
                     text = "暂无子项。点资产项进入编辑页可添加子项，添加后该资产项金额自动等于子项金额之和。",
