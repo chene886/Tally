@@ -848,25 +848,6 @@ class MiuixAssetsPage(
         val subItemsContent: @Composable () -> Unit = {
             // 子项为 0 时完全隐藏展开/折叠入口，有子项才显示
             if (item.type != 4 && subItems.isNotEmpty()) {
-                AssetSubItemsToggle(
-                    item = item,
-                    subItems = subItems,
-                    isSecurities = secAccount != null,
-                    syncTime = secSyncTime,
-                    expanded = holdingsExpanded,
-                    onToggle = {
-                        HapticUtils.tap(hostView, HapticUtils.Scope.TAB_FILTER)
-                        holdingsExpanded = !holdingsExpanded
-                        val expandedIds = assetDisplayPrefs
-                            .getStringSet("expanded_asset_subitems", emptySet())
-                            ?.toMutableSet() ?: mutableSetOf()
-                        if (holdingsExpanded) expandedIds.add(item.id.toString())
-                        else expandedIds.remove(item.id.toString())
-                        assetDisplayPrefs.edit()
-                            .putStringSet("expanded_asset_subitems", expandedIds)
-                            .apply()
-                    }
-                )
                 if (holdingsExpanded) {
                     if (subItems.isEmpty() && secAccount != null) {
                         // 升级前缓存的持仓（尚未重新同步生成子项）走旧缓存展示
@@ -879,6 +860,31 @@ class MiuixAssetsPage(
                             syncTime = secSyncTime
                         )
                     }
+                }
+                // 卡片底部中间展开/收起符号（众安银行样式），不再单独占一行
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            HapticUtils.tap(hostView, HapticUtils.Scope.TAB_FILTER)
+                            holdingsExpanded = !holdingsExpanded
+                            val expandedIds = assetDisplayPrefs
+                                .getStringSet("expanded_asset_subitems", emptySet())
+                                ?.toMutableSet() ?: mutableSetOf()
+                            if (holdingsExpanded) expandedIds.add(item.id.toString())
+                            else expandedIds.remove(item.id.toString())
+                            assetDisplayPrefs.edit()
+                                .putStringSet("expanded_asset_subitems", expandedIds)
+                                .apply()
+                        }
+                        .padding(vertical = 2.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (holdingsExpanded) "⌃" else "⌄",
+                        fontSize = 18.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
                 }
             }
         }
@@ -945,60 +951,6 @@ class MiuixAssetsPage(
             null
         }
     }
-
-    /** 资产项卡片内部的子项展开行（证券账户显示为持仓明细；不影响卡片本身点击编辑）。 */
-    @Composable
-    private fun AssetSubItemsToggle(
-        item: AssetAccount,
-        subItems: List<AssetSubItem>,
-        isSecurities: Boolean,
-        syncTime: Long,
-        expanded: Boolean,
-        onToggle: () -> Unit,
-    ) {
-        val colors = MiuixTheme.colorScheme
-        val label = if (isSecurities) {
-            val count = subItems.count { it.source == AssetSubItem.SOURCE_THS && it.sourceKey != "CASH" }
-            "持仓明细 · $count 只"
-        } else {
-            "子项 · ${subItems.size} 项"
-        }
-        // 展开按钮在最左边；文案与下方子项标题对齐（26dp = 面板16 + 行内10），
-        // 右侧同步时间与上方资产项金额右对齐（距卡片右边 16dp）。
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .clickable { onToggle() }
-                .padding(start = 6.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(modifier = Modifier.width(12.dp), contentAlignment = Alignment.Center) {
-                Text(
-                    text = if (expanded) "▾" else "▸",
-                    fontSize = 14.sp,
-                    color = colors.primary
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = label,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.onSurface,
-                modifier = Modifier.weight(1f)
-            )
-            if (isSecurities && syncTime > 0) {
-                Text(
-                    text = "同步 " + java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
-                        .format(java.util.Date(syncTime)),
-                    fontSize = 12.sp,
-                    color = colors.onSurfaceVariantSummary
-                )
-            }
-        }
-    }
-
     /**
      * 通用子项面板：子项名称/金额/占父资产项百分比；
      * 手动子项点行编辑，底部可新增；证券持仓子项由同步维护不可手动改。
@@ -1032,6 +984,34 @@ class MiuixAssetsPage(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp)
         ) {
+            // 原展开行信息安置在展开区顶部：持仓/子项计数 + 同步时间
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isSecurities) {
+                        val count = subItems.count {
+                            it.source == AssetSubItem.SOURCE_THS && it.sourceKey != "CASH"
+                        }
+                        "持仓明细 · $count 只"
+                    } else {
+                        "子项 · ${subItems.size} 项"
+                    },
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                if (isSecurities && syncTime > 0) {
+                    Text(
+                        text = "同步 " + java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
+                            .format(java.util.Date(syncTime)),
+                        fontSize = 12.sp,
+                        color = colors.onSurfaceVariantSummary
+                    )
+                }
+            }
             if (subItems.isEmpty()) {
                 Text(
                     text = "暂无子项。点资产项进入编辑页可添加子项，添加后该资产项金额自动等于子项金额之和。",
@@ -1170,8 +1150,8 @@ class MiuixAssetsPage(
                         Modifier
                     }
                 )
-                // 左 10 与展开行文案/子项标题对齐；右 0 使子项金额与资产项金额右对齐
-                .padding(start = 10.dp, end = 0.dp, top = 8.dp, bottom = 8.dp)
+                // 子项左边与资产项左边对齐（面板 16dp + 行内 0），不再被箭头缩进
+                .padding(start = 0.dp, end = 0.dp, top = 8.dp, bottom = 8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
