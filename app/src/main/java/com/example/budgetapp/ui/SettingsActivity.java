@@ -51,6 +51,37 @@ public class SettingsActivity extends AppCompatActivity {
     private SwitchCompat switchMinimalist;
     private boolean attachedMiuixMode = false;
 
+    /** 备份/账单文件解析接口（在 IO 线程执行，禁止在主线程读文件或访问数据库）。 */
+    private interface BackupParser {
+        BackupData parse() throws Exception;
+    }
+
+    private void toastOnUi(String msg) {
+        runOnUiThread(() -> {
+            if (!isFinishing() && !isDestroyed()) {
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    /** 第三方账单导入：文件解析在 IO 线程，解析结果回主线程走统一处理（账本选择弹窗等）。 */
+    private void importThirdPartyInBackground(String sourceName, BackupParser parser) {
+        if (financeViewModel == null) return;
+        com.example.budgetapp.util.AppExecutors.runOnIo(() -> {
+            try {
+                BackupData data = parser.parse();
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        processImportedData(data, sourceName);
+                    }
+                });
+            } catch (Exception e) {
+                e.printStackTrace();
+                toastOnUi(sourceName + "导入失败: " + e.getMessage());
+            }
+        });
+    }
+
     // --- 查重辅助方法 开始 ---
     private boolean isDuplicateAsset(AssetAccount a, List<AssetAccount> existingList) {
         if (existingList == null || existingList.isEmpty()) return false;
@@ -94,14 +125,9 @@ public class SettingsActivity extends AppCompatActivity {
             new ActivityResultContracts.OpenDocument(),
             uri -> {
                 if (uri != null) {
-                    try {
-                        if (financeViewModel == null) return;
-                        BackupData data = BackupManager.importFromVerifin(this, uri, allAssets);
-                        processImportedData(data, "Verifin");
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        Toast.makeText(this, "Verifin 导入失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                    }
+                    final java.util.List<AssetAccount> assetsSnapshot = new ArrayList<>(allAssets);
+                    importThirdPartyInBackground("Verifin",
+                            () -> BackupManager.importFromVerifin(getApplicationContext(), uri, assetsSnapshot));
                 }
             }
     );
@@ -111,14 +137,9 @@ public class SettingsActivity extends AppCompatActivity {
             new ActivityResultContracts.OpenDocument(),
             uri -> {
                 if (uri != null) {
-                    try {
-                        if (financeViewModel == null) return;
-                        BackupData data = BackupManager.importFromFeiya(this, uri, allAssets);
-                        processImportedData(data, "飞鸭记账");
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        Toast.makeText(this, "飞鸭记账导入失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                    }
+                    final java.util.List<AssetAccount> assetsSnapshot = new ArrayList<>(allAssets);
+                    importThirdPartyInBackground("飞鸭记账",
+                            () -> BackupManager.importFromFeiya(getApplicationContext(), uri, assetsSnapshot));
                 }
             }
     );
@@ -128,14 +149,9 @@ public class SettingsActivity extends AppCompatActivity {
             new ActivityResultContracts.OpenDocument(),
             uri -> {
                 if (uri != null) {
-                    try {
-                        if (financeViewModel == null) return;
-                        BackupData data = BackupManager.importFromKapi(this, uri, allAssets);
-                        processImportedData(data, "咔皮记账");
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        Toast.makeText(this, "咔皮记账导入失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                    }
+                    final java.util.List<AssetAccount> assetsSnapshot = new ArrayList<>(allAssets);
+                    importThirdPartyInBackground("咔皮记账",
+                            () -> BackupManager.importFromKapi(getApplicationContext(), uri, assetsSnapshot));
                 }
             }
     );
@@ -187,14 +203,9 @@ public class SettingsActivity extends AppCompatActivity {
             new ActivityResultContracts.OpenDocument(),
             uri -> {
                 if (uri != null) {
-                    try {
-                        if (financeViewModel == null) return;
-                        BackupData data = BackupManager.importFromBeeCount(this, uri, allAssets);
-                        processImportedData(data, "蜜蜂记账");
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        Toast.makeText(this, "蜜蜂记账导入失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                    }
+                    final java.util.List<AssetAccount> assetsSnapshot = new ArrayList<>(allAssets);
+                    importThirdPartyInBackground("蜜蜂记账",
+                            () -> BackupManager.importFromBeeCount(getApplicationContext(), uri, assetsSnapshot));
                 }
             }
     );
@@ -203,13 +214,17 @@ public class SettingsActivity extends AppCompatActivity {
             new ActivityResultContracts.CreateDocument("text/csv"),
             uri -> {
                 if (uri != null) {
-                    try {
-                        BackupManager.exportToExcel(this, uri, allTransactions, allAssets);
-                        Toast.makeText(this, "Excel 导出成功", Toast.LENGTH_SHORT).show();
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        Toast.makeText(this, "导出失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                    }
+                    final List<Transaction> txSnapshot = new ArrayList<>(allTransactions);
+                    final List<AssetAccount> assetsSnapshot = new ArrayList<>(allAssets);
+                    com.example.budgetapp.util.AppExecutors.runOnIo(() -> {
+                        try {
+                            BackupManager.exportToExcel(getApplicationContext(), uri, txSnapshot, assetsSnapshot);
+                            toastOnUi("Excel 导出成功");
+                        } catch (Exception e) {
+                            e.printStackTrace();
+                            toastOnUi("导出失败: " + e.getMessage());
+                        }
+                    });
                 }
             }
     );
@@ -218,13 +233,15 @@ public class SettingsActivity extends AppCompatActivity {
             new ActivityResultContracts.CreateDocument("text/csv"),
             uri -> {
                 if (uri != null) {
-                    try {
-                        BackupManager.exportBillTemplateCsv(this, uri);
-                        Toast.makeText(this, "账单模板已导出，填写后可通过「导入账单 (Excel)」导入", Toast.LENGTH_LONG).show();
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        Toast.makeText(this, "导出模板失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                    }
+                    com.example.budgetapp.util.AppExecutors.runOnIo(() -> {
+                        try {
+                            BackupManager.exportBillTemplateCsv(getApplicationContext(), uri);
+                            toastOnUi("账单模板已导出，填写后可通过「导入账单 (Excel)」导入");
+                        } catch (Exception e) {
+                            e.printStackTrace();
+                            toastOnUi("导出模板失败: " + e.getMessage());
+                        }
+                    });
                 }
             }
     );
@@ -233,102 +250,147 @@ public class SettingsActivity extends AppCompatActivity {
             new ActivityResultContracts.OpenDocument(),
             uri -> {
                 if (uri != null) {
-                    try {
-                        BackupData data = BackupManager.importFromZip(this, uri);
-                        int recordCount = 0;
-                        int assetCount = 0;
-
-                        List<AssetAccount> currentAssets = new ArrayList<>(allAssets);
-                        if (data.assets != null && !data.assets.isEmpty()) {
-                            for (AssetAccount a : data.assets) {
-                                if (!isDuplicateAsset(a, currentAssets)) {
-                                    a.id = 0;
-                                    financeViewModel.addAsset(a);
-                                    currentAssets.add(a);
-                                    assetCount++;
-                                }
-                            }
-                        }
-
-                        if (data.expenseCategories != null && !data.expenseCategories.isEmpty()) {
-                            CategoryManager.saveExpenseCategories(this, data.expenseCategories);
-                        }
-                        if (data.incomeCategories != null && !data.incomeCategories.isEmpty()) {
-                            CategoryManager.saveIncomeCategories(this, data.incomeCategories);
-                        }
-
-                        List<Transaction> currentTransactions = new ArrayList<>(allTransactions);
-                        if (data.records != null && !data.records.isEmpty()) {
-                            for (Transaction t : data.records) {
-                                if (!isDuplicateTransaction(t, currentTransactions)) {
-                                    t.id = 0;
-                                    financeViewModel.addTransaction(t);
-                                    currentTransactions.add(t);
-                                    recordCount++;
-                                }
-                            }
-                        }
-
-                        Toast.makeText(this, String.format("成功导入: %d条账单, %d个资产 (已过滤重复)", recordCount, assetCount), Toast.LENGTH_LONG).show();
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        Toast.makeText(this, "导入失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                    }
+                    importBackupZip(uri, null);
                 }
             }
     );
+
+    /**
+     * 导入 Zip 备份：解密、解压与恢复写库全部在 IO 线程执行
+     * （BackupManager.importFromZip 内部会写周期记账/大件/向量/账本等 Room 表，
+     * 在主线程调用会抛 Cannot access database on the main thread）。
+     * 加密备份口令缺失/错误时回主线程弹窗索取后重试。
+     */
+    private void importBackupZip(android.net.Uri uri, String backupPassphrase) {
+        com.example.budgetapp.util.AppExecutors.runOnIo(() -> {
+            try {
+                BackupData data = BackupManager.importFromZip(getApplicationContext(), uri, backupPassphrase);
+                int[] counts = mergeImportedBackupData(data);
+                toastOnUi(String.format("成功导入: %d条账单, %d个资产 (已过滤重复)", counts[0], counts[1]));
+            } catch (com.example.budgetapp.security.BackupCrypto.BackupPasswordException e) {
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        promptBackupPassphrase(uri, e.wrongPassword);
+                    }
+                });
+            } catch (Exception e) {
+                e.printStackTrace();
+                toastOnUi("导入失败: " + e.getMessage());
+            }
+        });
+    }
+
+    private void promptBackupPassphrase(android.net.Uri uri, boolean wrongPassword) {
+        EditText input = new EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setHint("备份口令");
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        android.widget.FrameLayout container = new android.widget.FrameLayout(this);
+        container.setPadding(pad, pad / 2, pad, 0);
+        container.addView(input);
+        new AlertDialog.Builder(this)
+                .setTitle("输入备份口令")
+                .setMessage(wrongPassword
+                        ? "口令不正确，请重新输入。该备份已加密，需要备份口令才能解密恢复。"
+                        : "该备份已加密，请输入设置备份时使用的口令。")
+                .setView(container)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("解密并导入", (dialog, which) ->
+                        importBackupZip(uri, input.getText().toString()))
+                .show();
+    }
+
+    /**
+     * 合并导入的资产/账单/子项（去重）。必须在后台线程调用；
+     * 资产、账单与子项写入同一事务，任一步失败整体回滚，不损坏现有数据。
+     * 返回 {账单数, 资产数}。
+     */
+    private int[] mergeImportedBackupData(BackupData data) {
+        com.example.budgetapp.database.AppDatabase db =
+                com.example.budgetapp.database.AppDatabase.getDatabase(getApplicationContext());
+        final int[] counts = new int[2];
+        db.runInTransaction(() -> {
+            java.util.Map<Integer, Integer> assetIdMap = new java.util.HashMap<>();
+            List<AssetAccount> currentAssets = new ArrayList<>(db.assetAccountDao().getAllAssetsSync());
+            if (data.assets != null) {
+                for (AssetAccount a : data.assets) {
+                    if (a == null) continue;
+                    int oldId = a.id;
+                    AssetAccount existing = null;
+                    for (AssetAccount ext : currentAssets) {
+                        if (java.util.Objects.equals(ext.name, a.name) && ext.type == a.type) {
+                            existing = ext;
+                            break;
+                        }
+                    }
+                    if (existing != null) {
+                        if (oldId != 0) assetIdMap.put(oldId, existing.id);
+                    } else {
+                        a.id = 0;
+                        long newId = db.assetAccountDao().insert(a);
+                        a.id = (int) newId;
+                        if (oldId != 0) assetIdMap.put(oldId, a.id);
+                        currentAssets.add(a);
+                        counts[1]++;
+                    }
+                }
+            }
+
+            List<Transaction> currentTransactions = new ArrayList<>(db.transactionDao().getAllTransactionsSync());
+            if (data.records != null) {
+                for (Transaction t : data.records) {
+                    if (t == null) continue;
+                    if (!isDuplicateTransaction(t, currentTransactions)) {
+                        t.id = 0;
+                        db.transactionDao().insert(t);
+                        currentTransactions.add(t);
+                        counts[0]++;
+                    }
+                }
+            }
+
+            if (data.assetSubItems != null && !data.assetSubItems.isEmpty()) {
+                BackupManager.restoreAssetSubItems(getApplicationContext(), data, assetIdMap);
+            }
+        });
+
+        if (data.expenseCategories != null && !data.expenseCategories.isEmpty()) {
+            CategoryManager.saveExpenseCategories(getApplicationContext(), data.expenseCategories);
+        }
+        if (data.incomeCategories != null && !data.incomeCategories.isEmpty()) {
+            CategoryManager.saveIncomeCategories(getApplicationContext(), data.incomeCategories);
+        }
+        BackupManager.triggerAutoUploadIfEnabled(getApplicationContext());
+        return counts;
+    }
 
     private final ActivityResultLauncher<String[]> importExcelLauncher = registerForActivityResult(
             new ActivityResultContracts.OpenDocument(),
             uri -> {
                 if (uri != null) {
-                    try {
-                        if (BackupManager.isStandardBillTemplate(this, uri)) {
-                            if (financeViewModel == null) return;
-                            BackupData templateData = BackupManager.importFromBillTemplate(this, uri, allAssets);
-                            processImportedData(templateData, "柏芸账单模板");
-                            return;
-                        }
-                        BackupData data = BackupManager.importFromExcel(this, uri);
-                        int recordCount = 0;
-                        int assetCount = 0;
-
-                        List<AssetAccount> currentAssets = new ArrayList<>(allAssets);
-                        if (data.assets != null && !data.assets.isEmpty()) {
-                            for (AssetAccount a : data.assets) {
-                                if (!isDuplicateAsset(a, currentAssets)) {
-                                    a.id = 0;
-                                    financeViewModel.addAsset(a);
-                                    currentAssets.add(a);
-                                    assetCount++;
-                                }
+                    final List<AssetAccount> assetsSnapshot = new ArrayList<>(allAssets);
+                    com.example.budgetapp.util.AppExecutors.runOnIo(() -> {
+                        try {
+                            if (BackupManager.isStandardBillTemplate(getApplicationContext(), uri)) {
+                                BackupData templateData = BackupManager.importFromBillTemplate(
+                                        getApplicationContext(), uri, assetsSnapshot);
+                                runOnUiThread(() -> {
+                                    if (!isFinishing() && !isDestroyed()) {
+                                        processImportedData(templateData, "柏芸账单模板");
+                                    }
+                                });
+                                return;
                             }
+                            BackupData data = BackupManager.importFromExcel(getApplicationContext(), uri);
+                            int[] counts = mergeImportedBackupData(data);
+                            toastOnUi(String.format("Excel导入成功: %d条账单, %d个资产 (已过滤重复)",
+                                    counts[0], counts[1]));
+                        } catch (Exception e) {
+                            e.printStackTrace();
+                            toastOnUi("Excel导入失败: " + e.getMessage());
                         }
-
-                        if (data.expenseCategories != null && !data.expenseCategories.isEmpty()) {
-                            CategoryManager.saveExpenseCategories(this, data.expenseCategories);
-                        }
-                        if (data.incomeCategories != null && !data.incomeCategories.isEmpty()) {
-                            CategoryManager.saveIncomeCategories(this, data.incomeCategories);
-                        }
-
-                        List<Transaction> currentTransactions = new ArrayList<>(allTransactions);
-                        if (data.records != null && !data.records.isEmpty()) {
-                            for (Transaction t : data.records) {
-                                if (!isDuplicateTransaction(t, currentTransactions)) {
-                                    t.id = 0;
-                                    financeViewModel.addTransaction(t);
-                                    currentTransactions.add(t);
-                                    recordCount++;
-                                }
-                            }
-                        }
-
-                        Toast.makeText(this, String.format("Excel导入成功: %d条账单, %d个资产 (已过滤重复)", recordCount, assetCount), Toast.LENGTH_LONG).show();
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        Toast.makeText(this, "Excel导入失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                    }
+                    });
                 }
             }
     );
@@ -337,14 +399,9 @@ public class SettingsActivity extends AppCompatActivity {
             new ActivityResultContracts.OpenDocument(),
             uri -> {
                 if (uri != null) {
-                    try {
-                        if (financeViewModel == null) return;
-                        BackupData data = BackupManager.importFromQianji(this, uri, allAssets);
-                        processImportedData(data, "钱迹");
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        Toast.makeText(this, "钱迹导入失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                    }
+                    final java.util.List<AssetAccount> assetsSnapshot = new ArrayList<>(allAssets);
+                    importThirdPartyInBackground("钱迹",
+                            () -> BackupManager.importFromQianji(getApplicationContext(), uri, assetsSnapshot));
                 }
             }
     );
@@ -597,14 +654,9 @@ public class SettingsActivity extends AppCompatActivity {
             new ActivityResultContracts.OpenDocument(),
             uri -> {
                 if (uri != null) {
-                    try {
-                        if (financeViewModel == null) return;
-                        BackupData data = BackupManager.importFromYimu(this, uri, allAssets);
-                        processImportedData(data, "一木记账");
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        Toast.makeText(this, "一木记账导入失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                    }
+                    final java.util.List<AssetAccount> assetsSnapshot = new ArrayList<>(allAssets);
+                    importThirdPartyInBackground("一木记账",
+                            () -> BackupManager.importFromYimu(getApplicationContext(), uri, assetsSnapshot));
                 }
             }
     );
@@ -644,14 +696,9 @@ public class SettingsActivity extends AppCompatActivity {
             new ActivityResultContracts.OpenDocument(),
             uri -> {
                 if (uri != null) {
-                    try {
-                        if (financeViewModel == null) return;
-                        BackupData data = BackupManager.importFromXiaoqing(this, uri, allAssets);
-                        processImportedData(data, "小青账");
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        Toast.makeText(this, "小青账导入失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                    }
+                    final java.util.List<AssetAccount> assetsSnapshot = new ArrayList<>(allAssets);
+                    importThirdPartyInBackground("小青账",
+                            () -> BackupManager.importFromXiaoqing(getApplicationContext(), uri, assetsSnapshot));
                 }
             }
     );
@@ -661,16 +708,9 @@ public class SettingsActivity extends AppCompatActivity {
             new ActivityResultContracts.OpenDocument(),
             uri -> {
                 if (uri != null) {
-                    try {
-                        if (financeViewModel == null) return;
-                        BackupData data = BackupManager.importFromXiaomi(this, uri, allAssets);
-
-                        // 复用现有的处理逻辑
-                        processImportedData(data, "小米钱包");
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        Toast.makeText(this, "小米钱包导入失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                    }
+                    final java.util.List<AssetAccount> assetsSnapshot = new ArrayList<>(allAssets);
+                    importThirdPartyInBackground("小米钱包",
+                            () -> BackupManager.importFromXiaomi(getApplicationContext(), uri, assetsSnapshot));
                 }
             }
     );
@@ -972,57 +1012,61 @@ public class SettingsActivity extends AppCompatActivity {
             new ActivityResultContracts.OpenDocument(),
             uri -> {
                 if (uri != null) {
-                    try {
-                        BackupData data = BackupManager.importFromWeChat(this, uri, allAssets);
+                    final List<AssetAccount> assetsSnapshot = new ArrayList<>(allAssets);
+                    final List<Transaction> txSnapshot = new ArrayList<>(allTransactions);
+                    com.example.budgetapp.util.AppExecutors.runOnIo(() -> {
+                            try {
+                                BackupData data = BackupManager.importFromWeChat(getApplicationContext(), uri, assetsSnapshot);
 
-                        int recordCount = 0;
-                        int newAssetCount = 0;
+                                int recordCount = 0;
+                                int newAssetCount = 0;
 
-                        List<AssetAccount> currentAssets = new ArrayList<>(allAssets);
-                        if (data.assets != null && !data.assets.isEmpty()) {
-                            for (AssetAccount a : data.assets) {
-                                if (!isDuplicateAsset(a, currentAssets)) {
-                                    a.id = 0;
-                                    financeViewModel.addAsset(a);
-                                    currentAssets.add(a);
-                                    newAssetCount++;
+                                List<AssetAccount> currentAssets = new ArrayList<>(assetsSnapshot);
+                                if (data.assets != null && !data.assets.isEmpty()) {
+                                    for (AssetAccount a : data.assets) {
+                                        if (!isDuplicateAsset(a, currentAssets)) {
+                                            a.id = 0;
+                                            financeViewModel.addAsset(a);
+                                            currentAssets.add(a);
+                                            newAssetCount++;
+                                        }
+                                    }
                                 }
-                            }
-                        }
 
-                        if (data.expenseCategories != null && !data.expenseCategories.isEmpty()) {
-                            CategoryManager.saveExpenseCategories(this, data.expenseCategories);
-                        }
-                        if (data.incomeCategories != null && !data.incomeCategories.isEmpty()) {
-                            CategoryManager.saveIncomeCategories(this, data.incomeCategories);
-                        }
-
-                        List<Transaction> currentTransactions = new ArrayList<>(allTransactions);
-                        if (data.records != null && !data.records.isEmpty()) {
-                            for (Transaction t : data.records) {
-                                if (!isDuplicateTransaction(t, currentTransactions)) {
-                                    t.id = 0;
-                                    financeViewModel.addTransaction(t);
-                                    currentTransactions.add(t);
-                                    recordCount++;
+                                if (data.expenseCategories != null && !data.expenseCategories.isEmpty()) {
+                                    CategoryManager.saveExpenseCategories(getApplicationContext(), data.expenseCategories);
                                 }
-                            }
-                        }
+                                if (data.incomeCategories != null && !data.incomeCategories.isEmpty()) {
+                                    CategoryManager.saveIncomeCategories(getApplicationContext(), data.incomeCategories);
+                                }
 
-                        if (recordCount > 0) {
-                            String msg = "成功导入 " + recordCount + " 条账单 (已过滤重复)";
-                            if (newAssetCount > 0) {
-                                msg += "\n自动创建了 " + newAssetCount + " 个新资产账户";
-                            }
-                            Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
-                        } else {
-                            Toast.makeText(this, "所有账单均已存在，或未找到有效数据", Toast.LENGTH_LONG).show();
-                        }
+                                List<Transaction> currentTransactions = new ArrayList<>(txSnapshot);
+                                if (data.records != null && !data.records.isEmpty()) {
+                                    for (Transaction t : data.records) {
+                                        if (!isDuplicateTransaction(t, currentTransactions)) {
+                                            t.id = 0;
+                                            financeViewModel.addTransaction(t);
+                                            currentTransactions.add(t);
+                                            recordCount++;
+                                        }
+                                    }
+                                }
 
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        Toast.makeText(this, "微信导入失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                    }
+                                if (recordCount > 0) {
+                                    String msg = "成功导入 " + recordCount + " 条账单 (已过滤重复)";
+                                    if (newAssetCount > 0) {
+                                        msg += "\n自动创建了 " + newAssetCount + " 个新资产账户";
+                                    }
+                                    toastOnUi(msg);
+                                } else {
+                                    toastOnUi("所有账单均已存在，或未找到有效数据");
+                                }
+
+                            } catch (Exception e) {
+                                e.printStackTrace();
+                                toastOnUi("微信导入失败: " + e.getMessage());
+                            }
+                    });
                 }
             }
     );
@@ -1031,57 +1075,61 @@ public class SettingsActivity extends AppCompatActivity {
             new ActivityResultContracts.OpenDocument(),
             uri -> {
                 if (uri != null) {
-                    try {
-                        BackupData data = BackupManager.importFromAlipay(this, uri, allAssets);
+                    final List<AssetAccount> assetsSnapshot = new ArrayList<>(allAssets);
+                    final List<Transaction> txSnapshot = new ArrayList<>(allTransactions);
+                    com.example.budgetapp.util.AppExecutors.runOnIo(() -> {
+                            try {
+                                BackupData data = BackupManager.importFromAlipay(getApplicationContext(), uri, assetsSnapshot);
 
-                        int recordCount = 0;
-                        int newAssetCount = 0;
+                                int recordCount = 0;
+                                int newAssetCount = 0;
 
-                        List<AssetAccount> currentAssets = new ArrayList<>(allAssets);
-                        if (data.assets != null && !data.assets.isEmpty()) {
-                            for (AssetAccount a : data.assets) {
-                                if (!isDuplicateAsset(a, currentAssets)) {
-                                    a.id = 0;
-                                    financeViewModel.addAsset(a);
-                                    currentAssets.add(a);
-                                    newAssetCount++;
+                                List<AssetAccount> currentAssets = new ArrayList<>(assetsSnapshot);
+                                if (data.assets != null && !data.assets.isEmpty()) {
+                                    for (AssetAccount a : data.assets) {
+                                        if (!isDuplicateAsset(a, currentAssets)) {
+                                            a.id = 0;
+                                            financeViewModel.addAsset(a);
+                                            currentAssets.add(a);
+                                            newAssetCount++;
+                                        }
+                                    }
                                 }
-                            }
-                        }
 
-                        if (data.expenseCategories != null && !data.expenseCategories.isEmpty()) {
-                            CategoryManager.saveExpenseCategories(this, data.expenseCategories);
-                        }
-                        if (data.incomeCategories != null && !data.incomeCategories.isEmpty()) {
-                            CategoryManager.saveIncomeCategories(this, data.incomeCategories);
-                        }
-
-                        List<Transaction> currentTransactions = new ArrayList<>(allTransactions);
-                        if (data.records != null && !data.records.isEmpty()) {
-                            for (Transaction t : data.records) {
-                                if (!isDuplicateTransaction(t, currentTransactions)) {
-                                    t.id = 0;
-                                    financeViewModel.addTransaction(t);
-                                    currentTransactions.add(t);
-                                    recordCount++;
+                                if (data.expenseCategories != null && !data.expenseCategories.isEmpty()) {
+                                    CategoryManager.saveExpenseCategories(getApplicationContext(), data.expenseCategories);
                                 }
-                            }
-                        }
+                                if (data.incomeCategories != null && !data.incomeCategories.isEmpty()) {
+                                    CategoryManager.saveIncomeCategories(getApplicationContext(), data.incomeCategories);
+                                }
 
-                        if (recordCount > 0) {
-                            String msg = "成功从支付宝导入 " + recordCount + " 条账单 (已过滤重复)";
-                            if (newAssetCount > 0) {
-                                msg += "\n自动创建了 " + newAssetCount + " 个新资产账户";
-                            }
-                            Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
-                        } else {
-                            Toast.makeText(this, "所有账单均已存在，或未找到有效数据", Toast.LENGTH_LONG).show();
-                        }
+                                List<Transaction> currentTransactions = new ArrayList<>(txSnapshot);
+                                if (data.records != null && !data.records.isEmpty()) {
+                                    for (Transaction t : data.records) {
+                                        if (!isDuplicateTransaction(t, currentTransactions)) {
+                                            t.id = 0;
+                                            financeViewModel.addTransaction(t);
+                                            currentTransactions.add(t);
+                                            recordCount++;
+                                        }
+                                    }
+                                }
 
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        Toast.makeText(this, "支付宝导入失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                    }
+                                if (recordCount > 0) {
+                                    String msg = "成功从支付宝导入 " + recordCount + " 条账单 (已过滤重复)";
+                                    if (newAssetCount > 0) {
+                                        msg += "\n自动创建了 " + newAssetCount + " 个新资产账户";
+                                    }
+                                    toastOnUi(msg);
+                                } else {
+                                    toastOnUi("所有账单均已存在，或未找到有效数据");
+                                }
+
+                            } catch (Exception e) {
+                                e.printStackTrace();
+                                toastOnUi("支付宝导入失败: " + e.getMessage());
+                            }
+                    });
                 }
             }
     );
@@ -1586,53 +1634,57 @@ public class SettingsActivity extends AppCompatActivity {
             new ActivityResultContracts.CreateDocument("application/json"),
             uri -> {
                 if (uri != null) {
-                    try {
-                        org.json.JSONObject root = new org.json.JSONObject();
-                        root.put("version", 1);
+                    com.example.budgetapp.util.AppExecutors.runOnIo(() -> {
+                            com.example.budgetapp.util.AppExecutors.runOnIo(() -> {
+                                    try {
+                                        org.json.JSONObject root = new org.json.JSONObject();
+                                        root.put("version", 1);
 
-                        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault());
-                        root.put("backup_date", sdf.format(new Date()));
+                                        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault());
+                                        root.put("backup_date", sdf.format(new Date()));
 
-                        // 获取当前的一级分类（请确保 CategoryManager 中有对应的 get 方法）
-                        // 注意：如果你的获取方法名不同，请在此处修改
-                        List<String> expenses = CategoryManager.getExpenseCategories(this);
-                        List<String> incomes = CategoryManager.getIncomeCategories(this);
+                                        // 获取当前的一级分类（请确保 CategoryManager 中有对应的 get 方法）
+                                        // 注意：如果你的获取方法名不同，请在此处修改
+                                        List<String> expenses = CategoryManager.getExpenseCategories(getApplicationContext());
+                                        List<String> incomes = CategoryManager.getIncomeCategories(getApplicationContext());
 
-                        if (expenses == null) expenses = new ArrayList<>();
-                        if (incomes == null) incomes = new ArrayList<>();
+                                        if (expenses == null) expenses = new ArrayList<>();
+                                        if (incomes == null) incomes = new ArrayList<>();
 
-                        root.put("expenseCategories", new org.json.JSONArray(expenses));
-                        root.put("incomeCategories", new org.json.JSONArray(incomes));
+                                        root.put("expenseCategories", new org.json.JSONArray(expenses));
+                                        root.put("incomeCategories", new org.json.JSONArray(incomes));
 
-                        // 遍历一级分类，获取对应的二级分类并组装
-                        org.json.JSONObject subCatsObj = new org.json.JSONObject();
-                        for (String exp : expenses) {
-                            List<String> subs = CategoryManager.getSubCategories(this, exp);
-                            if (subs != null && !subs.isEmpty()) {
-                                subCatsObj.put(exp, new org.json.JSONArray(subs));
-                            }
-                        }
-                        for (String inc : incomes) {
-                            List<String> subs = CategoryManager.getSubCategories(this, inc);
-                            if (subs != null && !subs.isEmpty()) {
-                                subCatsObj.put(inc, new org.json.JSONArray(subs));
-                            }
-                        }
-                        root.put("subCategoryMap", subCatsObj);
+                                        // 遍历一级分类，获取对应的二级分类并组装
+                                        org.json.JSONObject subCatsObj = new org.json.JSONObject();
+                                        for (String exp : expenses) {
+                                            List<String> subs = CategoryManager.getSubCategories(getApplicationContext(), exp);
+                                            if (subs != null && !subs.isEmpty()) {
+                                                subCatsObj.put(exp, new org.json.JSONArray(subs));
+                                            }
+                                        }
+                                        for (String inc : incomes) {
+                                            List<String> subs = CategoryManager.getSubCategories(getApplicationContext(), inc);
+                                            if (subs != null && !subs.isEmpty()) {
+                                                subCatsObj.put(inc, new org.json.JSONArray(subs));
+                                            }
+                                        }
+                                        root.put("subCategoryMap", subCatsObj);
 
-                        // 将 JSON 字符串写入文件
-                        try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
-                            if (os != null) {
-                                // 使用 4 个空格缩进格式化 JSON 以提高可读性
-                                os.write(root.toString(4).getBytes(StandardCharsets.UTF_8));
-                                os.flush();
-                                Toast.makeText(this, "分类预设导出成功", Toast.LENGTH_SHORT).show();
-                            }
-                        }
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        Toast.makeText(this, "导出失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                    }
+                                        // 将 JSON 字符串写入文件
+                                        try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
+                                            if (os != null) {
+                                                // 使用 4 个空格缩进格式化 JSON 以提高可读性
+                                                os.write(root.toString(4).getBytes(StandardCharsets.UTF_8));
+                                                os.flush();
+                                                toastOnUi("分类预设导出成功");
+                                            }
+                                        }
+                                    } catch (Exception e) {
+                                        e.printStackTrace();
+                                        toastOnUi("导出失败: " + e.getMessage());
+                                    }
+                            });
+                    });
                 }
             }
     );

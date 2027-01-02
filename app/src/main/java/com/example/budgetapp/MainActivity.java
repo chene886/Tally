@@ -117,18 +117,20 @@ public class MainActivity extends AppCompatActivity {
             }
     );
 
-    /** 导入 Zip 备份；加密备份口令缺失/错误时弹窗索取后重试。 */
+    /** 导入 Zip 备份；解密/恢复写库在后台线程，加密备份口令缺失/错误时回主线程弹窗索取后重试。 */
     private void importBackupZip(Uri uri, String backupPassphrase) {
+        final android.content.Context appCtx = getApplicationContext();
+        com.example.budgetapp.util.AppExecutors.runOnIo(() -> {
                     try {
-                        BackupData data = BackupManager.importFromZip(this, uri, backupPassphrase);
-                        
+                        BackupData data = BackupManager.importFromZip(appCtx, uri, backupPassphrase);
+
                         int recordCount = 0;
                         int assetCount = 0;
 
                         if (data.records != null && !data.records.isEmpty()) {
                             for (Transaction t : data.records) {
-                                Transaction newT = t; 
-                                newT.id = 0; 
+                                Transaction newT = t;
+                                newT.id = 0;
                                 financeViewModel.addTransaction(newT);
                             }
                             recordCount = data.records.size();
@@ -138,7 +140,7 @@ public class MainActivity extends AppCompatActivity {
                             assetCount = data.assets.size();
                             // 后台入库并记录新旧 id 映射，资产子项按映射恢复
                             AppDatabase.databaseWriteExecutor.execute(() -> {
-                                AppDatabase db = AppDatabase.getDatabase(this);
+                                AppDatabase db = AppDatabase.getDatabase(appCtx);
                                 java.util.Map<Integer, Integer> idMap = new java.util.HashMap<>();
                                 for (AssetAccount a : data.assets) {
                                     int oldId = a.id;
@@ -146,24 +148,38 @@ public class MainActivity extends AppCompatActivity {
                                     long newId = db.assetAccountDao().insert(a);
                                     if (oldId != 0) idMap.put(oldId, (int) newId);
                                 }
-                                BackupManager.restoreAssetSubItems(this, data, idMap);
+                                BackupManager.restoreAssetSubItems(appCtx, data, idMap);
                             });
                         }
 
-                        if (recordCount > 0 || assetCount > 0) {
-                            Toast.makeText(this, 
-                                String.format("成功导入: %d条账单, %d个资产", recordCount, assetCount), 
-                                Toast.LENGTH_LONG).show();
-                        } else {
-                            Toast.makeText(this, "备份文件中未发现数据", Toast.LENGTH_SHORT).show();
-                        }
+                        final int finalRecordCount = recordCount;
+                        final int finalAssetCount = assetCount;
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            if (finalRecordCount > 0 || finalAssetCount > 0) {
+                                Toast.makeText(MainActivity.this,
+                                    String.format("成功导入: %d条账单, %d个资产", finalRecordCount, finalAssetCount),
+                                    Toast.LENGTH_LONG).show();
+                            } else {
+                                Toast.makeText(MainActivity.this, "备份文件中未发现数据", Toast.LENGTH_SHORT).show();
+                            }
+                        });
 
                     } catch (com.example.budgetapp.security.BackupCrypto.BackupPasswordException e) {
-                        promptBackupPassphrase(uri, e.wrongPassword);
+                        runOnUiThread(() -> {
+                            if (!isFinishing() && !isDestroyed()) {
+                                promptBackupPassphrase(uri, e.wrongPassword);
+                            }
+                        });
                     } catch (Exception e) {
                         e.printStackTrace();
-                        Toast.makeText(this, "导入失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                        runOnUiThread(() -> {
+                            if (!isFinishing() && !isDestroyed()) {
+                                Toast.makeText(MainActivity.this, "导入失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                            }
+                        });
                     }
+        });
     }
 
     private void promptBackupPassphrase(Uri uri, boolean wrongPassword) {

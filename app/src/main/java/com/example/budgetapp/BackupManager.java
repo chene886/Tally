@@ -555,26 +555,31 @@ public class BackupManager {
         }
 
         // 4. 恢复周期记账、我的大件、多账本与本机向量学习样本
+        // 调用方必须在后台线程（Room 禁止主线程访问）；整表替换写入同一事务，
+        // 任一步失败整体回滚，不损坏现有数据。
         AppDatabase db = AppDatabase.getDatabase(context);
-        if (data.recurringRules != null) {
-            db.recurringRuleDao().deleteAll();
-            for (com.example.budgetapp.database.RecurringRule rule : data.recurringRules) {
-                if (rule == null) continue;
-                rule.id = 0;
-                db.recurringRuleDao().insert(rule);
+        db.runInTransaction(() -> {
+            if (data.recurringRules != null) {
+                db.recurringRuleDao().deleteAll();
+                for (com.example.budgetapp.database.RecurringRule rule : data.recurringRules) {
+                    if (rule == null) continue;
+                    rule.id = 0;
+                    db.recurringRuleDao().insert(rule);
+                }
             }
-        }
-        if (data.bigItems != null) {
-            db.bigItemDao().deleteAll();
-            for (com.example.budgetapp.database.BigItem item : data.bigItems) {
-                if (item == null) continue;
-                item.id = 0;
-                db.bigItemDao().insert(item);
+            if (data.bigItems != null) {
+                db.bigItemDao().deleteAll();
+                for (com.example.budgetapp.database.BigItem item : data.bigItems) {
+                    if (item == null) continue;
+                    item.id = 0;
+                    db.bigItemDao().insert(item);
+                }
             }
-        }
+        });
         if (data.vectorSamples != null) {
             try {
-                db.categoryVectorDao().deleteAll();
+                // 向量样本整表替换在下方 insertAll 事务中完成；此处先构建待插入列表，
+                // 构建失败时不清空现有样本。
                 List<com.example.budgetapp.database.CategoryVector> toInsert = new ArrayList<>();
                 for (BackupData.VectorSampleBackup dto : data.vectorSamples) {
                     if (dto == null || dto.vectorBase64 == null || dto.textHash == null) continue;
@@ -596,9 +601,12 @@ public class BackupManager {
                     cv.lastHitAt = dto.lastHitAt;
                     toInsert.add(cv);
                 }
-                if (!toInsert.isEmpty()) {
-                    db.categoryVectorDao().insertAll(toInsert);
-                }
+                db.runInTransaction(() -> {
+                    db.categoryVectorDao().deleteAll();
+                    if (!toInsert.isEmpty()) {
+                        db.categoryVectorDao().insertAll(toInsert);
+                    }
+                });
                 com.example.budgetapp.vector.CategoryVectorStore.get(context).invalidateAll();
             } catch (Throwable t) {
                 Log.w("BackupManager", "恢复本机向量样本失败（忽略）", t);
@@ -839,6 +847,12 @@ public class BackupManager {
             Context context, BackupData data, Map<Integer, Integer> oldToNewAssetId) {
         if (data == null || data.assetSubItems == null) return;
         AppDatabase db = AppDatabase.getDatabase(context);
+        // 子项整表替换写入同一事务，失败回滚不丢现有子项
+        db.runInTransaction(() -> restoreAssetSubItemsInTransaction(context, data, oldToNewAssetId, db));
+    }
+
+    private static void restoreAssetSubItemsInTransaction(
+            Context context, BackupData data, Map<Integer, Integer> oldToNewAssetId, AppDatabase db) {
         db.assetSubItemDao().deleteAll();
         java.util.Set<Integer> parents = new java.util.HashSet<>();
         for (com.example.budgetapp.database.AssetSubItem item : data.assetSubItems) {
