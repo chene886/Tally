@@ -8,6 +8,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +46,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -61,6 +71,7 @@ import com.example.budgetapp.util.KeywordManager
 import com.example.budgetapp.util.PromptManager
 import com.example.budgetapp.util.RuleValidator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -93,6 +104,36 @@ fun MiuixAssetCategorySettingsScreen(onBack: () -> Unit) {
     var enabled by remember { mutableStateOf(AssetCategoryManager.isEnabled(context)) }
     var categories by remember { mutableStateOf(AssetCategoryManager.getCategories(context).toList()) }
 
+    var sortMode by remember { mutableStateOf(false) }
+    var draggingCat by remember { mutableStateOf<String?>(null) }
+    var catDragOffsetY by remember { mutableStateOf(0f) }
+    var catDragStartIndex by remember { mutableIntStateOf(-1) }
+    val catListScroll = rememberScrollState()
+    var catListHeightPx by remember { mutableStateOf(0f) }
+    val catDensity = LocalDensity.current
+    val catRowHeightPx = with(catDensity) { 52.dp.toPx() }
+    // 拖到列表上下边缘自动滚动（窗口高在 verticalScroll 前量，见下方）
+    LaunchedEffect(draggingCat) {
+        if (draggingCat == null) return@LaunchedEffect
+        val edgePx = with(catDensity) { 96.dp.toPx() }
+        while (true) {
+            delay(16)
+            val idx = categories.indexOf(draggingCat)
+            if (idx < 0) break
+            val center = idx * catRowHeightPx + catDragOffsetY + catRowHeightPx / 2 - catListScroll.value
+            val delta = when {
+                catListHeightPx > 0 && center > catListHeightPx - edgePx ->
+                    8f + 22f * ((center - (catListHeightPx - edgePx)) / edgePx).coerceIn(0f, 1f)
+                center < edgePx -> -(8f + 22f * ((edgePx - center) / edgePx).coerceIn(0f, 1f))
+                else -> 0f
+            }
+            if (delta != 0f) {
+                val consumed = catListScroll.scrollBy(delta)
+                if (consumed != 0f) catDragOffsetY += consumed
+            }
+        }
+    }
+
     var showAddDialog by remember { mutableStateOf(false) }
     var editingCategory by remember { mutableStateOf<String?>(null) }
     var deletingCategory by remember { mutableStateOf<String?>(null) }
@@ -101,6 +142,7 @@ fun MiuixAssetCategorySettingsScreen(onBack: () -> Unit) {
     MiuixAdaptiveScaffold(title = "资产分类设置", onBack = onBack) { paddingValues, listState ->
         LazyColumn(
             state = listState,
+            userScrollEnabled = draggingCat == null,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 12.dp,
@@ -125,7 +167,25 @@ fun MiuixAssetCategorySettingsScreen(onBack: () -> Unit) {
             }
 
             item {
-                SmallTitle(text = "已有分类")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SmallTitle(text = "已有分类")
+                    if (enabled && categories.size > 1) {
+                        Text(
+                            text = if (sortMode) "完成" else "编辑顺序",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MiuixTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { sortMode = !sortMode }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
                 MiuixSubPageCard(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -139,7 +199,104 @@ fun MiuixAssetCategorySettingsScreen(onBack: () -> Unit) {
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                             )
                         } else {
-                            FlowRow(
+                            if (sortMode) {
+                                // 分类拖动排序：顺序即偏好列表顺序，保存后反映到资产页「全部」分组
+                                Column(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .heightIn(max = 360.dp)
+                                        .onSizeChanged { catListHeightPx = it.height.toFloat() }
+                                        .verticalScroll(catListScroll, enabled = draggingCat == null)
+                                ) {
+                                    categories.forEachIndexed { catIndex, cat ->
+                                        val isDragging = draggingCat == cat
+                                        val targetIndex = if (draggingCat != null && catDragStartIndex >= 0) {
+                                            (catDragStartIndex + kotlin.math.round(catDragOffsetY / catRowHeightPx).toInt())
+                                                .coerceIn(0, categories.lastIndex)
+                                        } else -1
+                                        val shiftY = when {
+                                            isDragging -> catDragOffsetY
+                                            targetIndex > catDragStartIndex && catIndex in (catDragStartIndex + 1)..targetIndex -> -catRowHeightPx
+                                            targetIndex in 0 until catDragStartIndex && catIndex in targetIndex until catDragStartIndex -> catRowHeightPx
+                                            else -> 0f
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().height(52.dp)
+                                                .zIndex(if (isDragging) 1f else 0f)
+                                                .graphicsLayer {
+                                                    translationY = shiftY
+                                                    shape = RoundedCornerShape(12.dp)
+                                                    clip = false
+                                                    shadowElevation = if (isDragging) 8f else 0f
+                                                }
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(
+                                                    if (isDragging) MiuixTheme.colorScheme.surfaceContainer
+                                                    else Color.Transparent
+                                                )
+                                                .padding(horizontal = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(text = cat, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                                            Box(
+                                                modifier = Modifier.width(44.dp).height(44.dp)
+                                                    .pointerInput(cat) {
+                                                        awaitEachGesture {
+                                                            val down = awaitFirstDown(
+                                                                requireUnconsumed = false,
+                                                                pass = PointerEventPass.Initial
+                                                            )
+                                                            down.consume()
+                                                            draggingCat = cat
+                                                            catDragStartIndex = categories.indexOf(cat)
+                                                            catDragOffsetY = 0f
+                                                            var released = false
+                                                            try {
+                                                                var up = false
+                                                                while (!up) {
+                                                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                                                        ?: event.changes.firstOrNull()
+                                                                    if (change == null) break
+                                                                    val amt = change.positionChange().y
+                                                                    change.consume()
+                                                                    if (!change.pressed) {
+                                                                        up = true
+                                                                        released = true
+                                                                    } else if (amt != 0f) {
+                                                                        catDragOffsetY += amt
+                                                                    }
+                                                                }
+                                                            } finally {
+                                                                if (released && catDragStartIndex >= 0) {
+                                                                    val target = (catDragStartIndex +
+                                                                        kotlin.math.round(catDragOffsetY / catRowHeightPx).toInt())
+                                                                        .coerceIn(0, categories.lastIndex)
+                                                                    if (target != catDragStartIndex) {
+                                                                        val moved = categories.toMutableList()
+                                                                        val itm = moved.removeAt(catDragStartIndex)
+                                                                        moved.add(target, itm)
+                                                                        categories = moved
+                                                                        AssetCategoryManager.saveCategories(context, moved)
+                                                                    }
+                                                                }
+                                                                draggingCat = null
+                                                                catDragStartIndex = -1
+                                                                catDragOffsetY = 0f
+                                                            }
+                                                        }
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "≡",
+                                                    fontSize = 20.sp,
+                                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -351,6 +508,7 @@ fun MiuixKeywordSettingScreen(onBack: () -> Unit) {
     MiuixAdaptiveScaffold(title = "关键字设置", onBack = onBack) { paddingValues, listState ->
         LazyColumn(
             state = listState,
+            userScrollEnabled = draggingCat == null,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 12.dp,
@@ -565,6 +723,7 @@ fun MiuixAiModelManagerScreen(modelType: String, onBack: () -> Unit) {
     ) { paddingValues, listState ->
         LazyColumn(
             state = listState,
+            userScrollEnabled = draggingCat == null,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 12.dp,
@@ -819,6 +978,7 @@ fun MiuixAiCategoryRuleScreen(onBack: () -> Unit) {
     ) { paddingValues, listState ->
         LazyColumn(
             state = listState,
+            userScrollEnabled = draggingCat == null,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 12.dp,
@@ -1178,6 +1338,7 @@ fun MiuixAiPromptEditorScreen(
     MiuixAdaptiveScaffold(title = "AI 提示词编辑器", onBack = onBack) { paddingValues, listState ->
         LazyColumn(
             state = listState,
+            userScrollEnabled = draggingCat == null,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 12.dp,
