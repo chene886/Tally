@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -877,12 +878,13 @@ class MiuixAssetsPage(
                                 .putStringSet("expanded_asset_subitems", expandedIds)
                                 .apply()
                         }
-                        .padding(vertical = 2.dp),
+                        .height(14.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = if (holdingsExpanded) "⌃" else "⌄",
-                        fontSize = 18.sp,
+                        fontSize = 12.sp,
+                        lineHeight = 12.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
                 }
@@ -940,19 +942,20 @@ class MiuixAssetsPage(
         Box(
             modifier = Modifier
                 .padding(start = 6.dp)
+                .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
                 .clip(RoundedCornerShape(9.dp))
                 .background(
-                    if (onHighlight) Color.White.copy(alpha = 0.25f)
-                    else colors.primary.copy(alpha = 0.12f)
+                    if (onHighlight) Color.White.copy(alpha = 0.35f)
+                    else colors.primary
                 )
-                .padding(horizontal = 6.dp, vertical = 1.dp),
+                .padding(horizontal = 5.dp, vertical = 1.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = count.toString(),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (onHighlight) Color.White else colors.primary
+                color = Color.White
             )
         }
     }
@@ -1010,33 +1013,16 @@ class MiuixAssetsPage(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp)
         ) {
-            // 原展开行信息安置在展开区顶部：持仓/子项计数 + 同步时间
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            if (isSecurities && syncTime > 0) {
                 Text(
-                    text = if (isSecurities) {
-                        val count = subItems.count {
-                            it.source == AssetSubItem.SOURCE_THS && it.sourceKey != "CASH"
-                        }
-                        "持仓明细 · $count 只"
-                    } else {
-                        "子项 · ${subItems.size} 项"
-                    },
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.onSurface,
-                    modifier = Modifier.weight(1f)
+                    text = "同步 " + java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
+                        .format(java.util.Date(syncTime)),
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
+                    color = colors.onSurfaceVariantSummary,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End
                 )
-                if (isSecurities && syncTime > 0) {
-                    Text(
-                        text = "同步 " + java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
-                            .format(java.util.Date(syncTime)),
-                        fontSize = 12.sp,
-                        color = colors.onSurfaceVariantSummary
-                    )
-                }
             }
             if (subItems.isEmpty()) {
                 Text(
@@ -1084,68 +1070,55 @@ class MiuixAssetsPage(
         } else null
         val todayProfit = part(4) ?: quoteChange
         val todayPct = part(5) ?: quotePct
-        val change = todayProfit ?: part(6)
+        // 持仓盈亏：同花顺 note 第6段；行情绑定由成本价算
+        val holdingProfit = part(6) ?: if (quoteBound && sub.quoteCostPrice > 0 &&
+            sub.quoteLastPrice > 0 && sub.quoteShares > 0
+        ) {
+            sub.quoteShares * (sub.quoteLastPrice - sub.quoteCostPrice)
+        } else null
+        val holdingPct = when {
+            holdingProfit == null -> null
+            quoteBound && sub.quoteCostPrice > 0 && sub.quoteLastPrice > 0 ->
+                (sub.quoteLastPrice - sub.quoteCostPrice) / sub.quoteCostPrice * 100
+            sub.amount - holdingProfit != 0.0 ->
+                holdingProfit / (sub.amount - holdingProfit) * 100
+            else -> null
+        }
         val red = Color(0xFFE53935)
         val green = Color(0xFF43A047)
-        val subText = if (thsParts != null) {
-            buildString {
-                val code = thsParts.getOrNull(1).orEmpty()
-                if (code.isNotEmpty()) append(code)
-                part(2)?.let {
-                    if (isNotEmpty()) append(" · ")
-                    append(String.format(Locale.CHINA, "%.0f 股", it))
-                }
-                part(3)?.let {
-                    if (isNotEmpty()) append(" · ")
-                    append(String.format(Locale.CHINA, "现价 %.2f", it))
-                }
+        // 左小行统一格式：代码 · 股数/份额 · 现价/净值 x.xx（同花顺与行情绑定一致）
+        fun fmtShares(v: Double, unit: String): String =
+            if (v == v.toLong().toDouble()) String.format(Locale.CHINA, "%,d %s", v.toLong(), unit)
+            else String.format(Locale.CHINA, "%,.2f %s", v, unit)
+        val subText = when {
+            thsParts != null -> listOfNotNull(
+                thsParts.getOrNull(1)?.takeIf { it.isNotEmpty() },
+                part(2)?.let { fmtShares(it, "股") },
+                part(3)?.let { String.format(Locale.CHINA, "现价 %.3f", it).trimEnd('0').trimEnd('.') }
+            ).joinToString(" · ")
+            quoteBound && sub.quoteType == AssetSubItem.QUOTE_ACCRUAL -> listOfNotNull(
+                "年化计提估算",
+                sub.quoteAnnualRate.takeIf { it > 0 }
+                    ?.let { String.format(Locale.CHINA, "年化 %.2f%%", it * 100) }
+            ).joinToString(" · ")
+            quoteBound -> {
+                val isNav = sub.quoteType == AssetSubItem.QUOTE_OTC_FUND ||
+                    sub.quoteType == AssetSubItem.QUOTE_BANK_NAV
+                listOfNotNull(
+                    sub.quoteCode?.takeIf { it.isNotEmpty() },
+                    sub.quoteShares.takeIf { it > 0 }
+                        ?.let { fmtShares(it, if (sub.quoteType == AssetSubItem.QUOTE_EXCHANGE) "股" else "份") },
+                    sub.quoteLastPrice.takeIf { it > 0 }?.let {
+                        if (isNav) String.format(Locale.CHINA, "净值 %.4f", it)
+                        else String.format(Locale.CHINA, "现价 %.3f", it).trimEnd('0').trimEnd('.')
+                    },
+                    if (isNav && sub.quoteTime > 0) {
+                        "净值日期 " + java.text.SimpleDateFormat("MM-dd", Locale.CHINA)
+                            .format(java.util.Date(sub.quoteTime))
+                    } else null
+                ).joinToString(" · ")
             }
-        } else if (quoteBound) {
-            buildString {
-                when (sub.quoteType) {
-                    AssetSubItem.QUOTE_ACCRUAL -> {
-                        append("年化计提估算")
-                        if (sub.quoteAnnualRate > 0) {
-                            append(String.format(Locale.CHINA, " · %.2f%%", sub.quoteAnnualRate * 100))
-                        }
-                    }
-                    AssetSubItem.QUOTE_BANK_NAV -> {
-                        append(sub.quoteCode.orEmpty())
-                        if (sub.quoteShares > 0) {
-                            append(String.format(Locale.CHINA, " · %,.2f 份", sub.quoteShares))
-                        }
-                        if (sub.quoteLastPrice > 0) {
-                            append(String.format(Locale.CHINA, " × 净值 %.4f", sub.quoteLastPrice))
-                        } else if (sub.quoteAnnualRate > 0) {
-                            append(String.format(Locale.CHINA, " · 年化估算 %.2f%%", sub.quoteAnnualRate * 100))
-                        }
-                        if (sub.quoteTime > 0) {
-                            append(" · 净值 " + java.text.SimpleDateFormat("MM-dd", Locale.CHINA)
-                                .format(java.util.Date(sub.quoteTime)))
-                        }
-                    }
-                    else -> {
-                        append(sub.quoteCode.orEmpty())
-                        if (sub.quoteShares > 0) {
-                            append(String.format(Locale.CHINA, " · %,.2f 份", sub.quoteShares))
-                        }
-                        if (sub.quoteLastPrice > 0) {
-                            val priceFmt = if (sub.quoteType == AssetSubItem.QUOTE_OTC_FUND) " × 净值 %.4f" else " × %.3f"
-                            append(String.format(Locale.CHINA, priceFmt, sub.quoteLastPrice))
-                        }
-                        if (sub.quoteType == AssetSubItem.QUOTE_OTC_FUND && sub.quoteTime > 0) {
-                            append(" · 净值 " + java.text.SimpleDateFormat("MM-dd", Locale.CHINA)
-                                .format(java.util.Date(sub.quoteTime)))
-                        }
-                    }
-                }
-                if (sub.quoteCostPrice > 0 && sub.quoteLastPrice > 0 && sub.quoteShares > 0) {
-                    val pnl = sub.quoteShares * (sub.quoteLastPrice - sub.quoteCostPrice)
-                    append(String.format(Locale.CHINA, " · 持仓盈亏 %+.2f", pnl))
-                }
-            }
-        } else {
-            sub.note.orEmpty()
+            else -> sub.note.orEmpty()
         }
         val tintArgb = resolveSubItemColorArgb(sub)
         val mainTextColor = when {
@@ -1219,29 +1192,47 @@ class MiuixAssetsPage(
                         fontWeight = FontWeight.SemiBold,
                         color = mainTextColor
                     )
-                    if (change != null || todayPct != null) {
-                        val label = if (todayProfit != null) "今日" else "持仓盈亏"
-                        val changeText = buildString {
-                            append(label).append(' ')
-                            if (change != null) {
-                                append(
-                                    if (masked) PrivacyMaskManager.MASK_TEXT
-                                    else String.format(Locale.CHINA, "%+,.2f", change)
+                    // 右小行统一：今日 ±盈亏 (±涨跌幅) · 持仓 ±盈亏 (±涨跌幅)，缺数据不显示该段
+                    val segments = mutableListOf<Pair<String, Double?>>()
+                    if (todayProfit != null || todayPct != null) {
+                        segments += ("今日 " + listOfNotNull(
+                            todayProfit?.let {
+                                if (masked) PrivacyMaskManager.MASK_TEXT
+                                else String.format(Locale.CHINA, "%+,.2f", it)
+                            },
+                            todayPct?.let { String.format(Locale.CHINA, "(%+.2f%%)", it) }
+                        ).joinToString(" ")) to (todayProfit ?: todayPct)
+                    }
+                    if (holdingProfit != null || holdingPct != null) {
+                        segments += ("持仓 " + listOfNotNull(
+                            holdingProfit?.let {
+                                if (masked) PrivacyMaskManager.MASK_TEXT
+                                else String.format(Locale.CHINA, "%+,.2f", it)
+                            },
+                            holdingPct?.let { String.format(Locale.CHINA, "(%+.2f%%)", it) }
+                        ).joinToString(" ")) to (holdingProfit ?: holdingPct)
+                    }
+                    if (segments.isNotEmpty()) {
+                        Row {
+                            segments.forEachIndexed { idx, (text, value) ->
+                                if (idx > 0) {
+                                    Text(
+                                        text = " · ",
+                                        fontSize = 12.sp,
+                                        color = colors.onSurfaceVariantSummary
+                                    )
+                                }
+                                Text(
+                                    text = text,
+                                    fontSize = 12.sp,
+                                    color = when {
+                                        (value ?: 0.0) > 0 -> red
+                                        (value ?: 0.0) < 0 -> green
+                                        else -> colors.onSurfaceVariantSummary
+                                    }
                                 )
                             }
-                            if (todayPct != null) {
-                                append(String.format(Locale.CHINA, " (%+.2f%%)", todayPct))
-                            }
                         }
-                        Text(
-                            text = changeText,
-                            fontSize = 12.sp,
-                            color = when {
-                                (change ?: 0.0) > 0 || (todayPct ?: 0.0) > 0 -> red
-                                (change ?: 0.0) < 0 || (todayPct ?: 0.0) < 0 -> green
-                                else -> colors.onSurfaceVariantSummary
-                            }
-                        )
                     }
                 }
             }
