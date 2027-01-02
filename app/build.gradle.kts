@@ -173,18 +173,3 @@ dependencies {
 }
 
 
-// 临时诊断v2：任务失败信息输出为 annotation（定位后移除）
-gradle.addListener(object : org.gradle.api.execution.TaskExecutionListener {
-    override fun beforeExecute(task: org.gradle.api.Task) {}
-    override fun afterExecute(task: org.gradle.api.Task, state: org.gradle.api.tasks.TaskState) {
-        val f = state.failure
-        if (f != null) {
-            var e: Throwable? = f
-            var depth = 0
-            while (e != null && depth < 6) {
-                println("::error::TASK " + task.path + " FAIL[" + depth + "] " + (e.message ?: e.javaClass.name).replace("\n", " | ").take(1500))
-                e = e.cause; depth++
-            }
-        }
-    }
-})
