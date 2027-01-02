@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -37,7 +40,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -706,238 +711,6 @@ private fun MiuixAssistantManagerScreen(
 }
 
 // =====================================================================
-// 3. AutoRenewalActivity (自动续费设置)
-// =====================================================================
-object MiuixAutoRenewalEntry {
-    @JvmStatic
-    fun attach(activity: ComponentActivity) {
-        activity.setContent {
-            MiuixAutoRenewalScreen(onBack = { activity.finish() })
-        }
-    }
-}
-
-@Composable
-internal fun MiuixAutoRenewalScreen(onBack: () -> Unit) {
-    val context = LocalContext.current
-    val config = remember { AssistantConfig(context) }
-    var itemsList by remember { mutableStateOf(config.renewalList) }
-    var showDialog by remember { mutableStateOf(false) }
-    var editIndex by remember { mutableIntStateOf(-1) }
-
-    MiuixAdaptiveScaffold(
-        title = "自动续费设置",
-        onBack = onBack,
-        actions = {
-            MiuixTopBarCircleButton(
-                imageVector = MiuixIcons.Regular.Add,
-                contentDescription = "添加续费提醒",
-                onClick = {
-                    editIndex = -1
-                    showDialog = true
-                },
-                modifier = Modifier.padding(end = 14.dp)
-            )
-        }
-    ) { paddingValues, listState ->
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
-                top = paddingValues.calculateTopPadding() + 10.dp,
-                bottom = paddingValues.calculateBottomPadding() + 88.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-                item {
-                    SmallTitle(text = "订阅与续费项目 (${itemsList.size})")
-                    MiuixSubPageCard(modifier = Modifier.fillMaxWidth()) {
-                        if (itemsList.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 36.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "暂无续费提醒，点击右上角「+」添加",
-                                    fontSize = 14.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                )
-                            }
-                        } else {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                itemsList.forEachIndexed { idx, item ->
-                                    val periodDesc = when (item.period) {
-                                        "Year" -> "每年 ${item.month}月${item.day}日"
-                                        "Custom" -> "每 ${item.durationValue} ${item.durationUnit}（起算 ${item.year}-${item.month}-${item.day}）"
-                                        else -> "每月 ${item.day} 日"
-                                    }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                editIndex = idx
-                                                showDialog = true
-                                            }
-                                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = item.`object` ?: "未命名订阅",
-                                                fontSize = 16.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = MiuixTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = periodDesc,
-                                                fontSize = 13.sp,
-                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                            )
-                                        }
-                                        val isMasked = com.example.budgetapp.util.PrivacyMaskManager.isMasked
-                                        Text(
-                                            text = if (isMasked) com.example.budgetapp.util.PrivacyMaskManager.MASK_TEXT
-                                            else "¥${String.format(Locale.US, "%.2f", item.amount)}",
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MiuixTheme.colorScheme.error
-                                        )
-                                        IconButton(onClick = {
-                                            val next = itemsList.toMutableList().apply { removeAt(idx) }
-                                            config.saveRenewalList(next)
-                                            itemsList = next
-                                        }) {
-                                            Icon(
-                                                MiuixIcons.Regular.Delete,
-                                                contentDescription = "删除",
-                                                tint = MiuixTheme.colorScheme.error
-                                            )
-                                        }
-                                    }
-                                    if (idx < itemsList.lastIndex) {
-                                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            val editing = itemsList.getOrNull(editIndex)
-            val cal = Calendar.getInstance()
-            var name by remember { mutableStateOf("") }
-            var amount by remember { mutableStateOf("") }
-            var periodIdx by remember { mutableIntStateOf(0) }
-            var monthStr by remember { mutableStateOf((cal.get(Calendar.MONTH) + 1).toString()) }
-            var dayStr by remember { mutableStateOf(cal.get(Calendar.DAY_OF_MONTH).toString()) }
-            LaunchedEffect(showDialog, editIndex) {
-                if (showDialog) {
-                    val item = itemsList.getOrNull(editIndex)
-                    val c = Calendar.getInstance()
-                    name = item?.`object` ?: ""
-                    amount = item?.let { String.format(Locale.US, "%.2f", it.amount) } ?: ""
-                    periodIdx = when (item?.period) {
-                        "Year" -> 1
-                        "Custom" -> 2
-                        else -> 0
-                    }
-                    monthStr = (item?.month ?: (c.get(Calendar.MONTH) + 1)).toString()
-                    dayStr = (item?.day ?: c.get(Calendar.DAY_OF_MONTH)).toString()
-                }
-            }
-
-            WindowDialog(
-                show = showDialog,
-                title = if (editing == null) "新增续费提醒" else "修改续费提醒",
-                onDismissRequest = { showDialog = false }
-            ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TabRow(
-                            tabs = listOf("每月", "每年", "自定义"),
-                            selectedTabIndex = periodIdx,
-                            onTabSelected = { periodIdx = it }
-                        )
-                        TextField(
-                            value = name,
-                            onValueChange = { name = it },
-                            label = "项目名称（如：Apple Music、视频会员）",
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        TextField(
-                            value = amount,
-                            onValueChange = { if (it.isEmpty() || it.matches(Regex("^\\d*\\.?\\d{0,2}$"))) amount = it },
-                            label = "续费金额 (¥)",
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            if (periodIdx != 0) {
-                                TextField(
-                                    value = monthStr,
-                                    onValueChange = { if (it.length <= 2 && it.all(Char::isDigit)) monthStr = it },
-                                    label = "月份 (1-12)",
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            TextField(
-                                value = dayStr,
-                                onValueChange = { if (it.length <= 2 && it.all(Char::isDigit)) dayStr = it },
-                                label = "日期 (1-31)",
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            TextButton(text = "取消", onClick = { showDialog = false }, modifier = Modifier.weight(1f))
-                            TextButton(
-                                text = "保存",
-                                onClick = {
-                                    val amt = amount.toFloatOrNull()
-                                    if (name.isBlank() || amt == null || amt <= 0f) {
-                                        Toast.makeText(context, "请填写有效名称和金额", Toast.LENGTH_SHORT).show()
-                                        return@TextButton
-                                    }
-                                    val saveItem = editing ?: RenewalItem()
-                                    saveItem.`object` = name.trim()
-                                    saveItem.amount = amt
-                                    saveItem.period = when (periodIdx) {
-                                        1 -> "Year"
-                                        2 -> "Custom"
-                                        else -> "Month"
-                                    }
-                                    saveItem.year = cal.get(Calendar.YEAR)
-                                    saveItem.month = (monthStr.toIntOrNull() ?: 1).coerceIn(1, 12)
-                                    saveItem.day = (dayStr.toIntOrNull() ?: 1).coerceIn(1, 31)
-                                    if (periodIdx == 2) {
-                                        saveItem.durationValue = saveItem.durationValue.coerceAtLeast(1)
-                                        if (saveItem.durationUnit.isNullOrEmpty()) saveItem.durationUnit = "Month"
-                                    }
-                                    val next = itemsList.toMutableList()
-                                    if (editIndex < 0) next.add(saveItem) else next[editIndex] = saveItem
-                                    config.saveRenewalList(next)
-                                    itemsList = next
-                                    showDialog = false
-                                },
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.textButtonColorsPrimary()
-                            )
-                        }
-                    }
-                }
-        }
-}
-
-// =====================================================================
 // 4. RecurringTransactionActivity (周期记账设置)
 // =====================================================================
 object MiuixRecurringTransactionEntry {
@@ -952,6 +725,7 @@ object MiuixRecurringTransactionEntry {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MiuixRecurringTransactionScreen(
     viewModel: FinanceViewModel,
@@ -1024,7 +798,13 @@ internal fun MiuixRecurringTransactionScreen(
                         val sign = if (rule.type == 1) "+" else "-"
                         val accName = assetMap[rule.assetId]?.name
                         val summary = buildString {
-                            append("每 ${rule.periodInterval} $unitLabel · ${rule.triggerTime ?: "00:00"}")
+                            append(when (rule.scheduleMode) {
+                                "MONTH_DAYS" -> "每 ${rule.periodInterval} 月 ${rule.scheduleValues} 日"
+                                "WEEK_DAYS" -> "每 ${rule.periodInterval} 周 周${rule.scheduleValues}"
+                                "YEAR_DATES" -> "每 ${rule.periodInterval} 年 ${rule.scheduleValues}"
+                                else -> "每 ${rule.periodInterval} $unitLabel"
+                            } + " · ${rule.triggerTime ?: "00:00"}")
+                            if (!rule.assetSubItemName.isNullOrBlank()) append(" · ${rule.assetSubItemName}")
                             if (!accName.isNullOrBlank()) append(" · $accName")
                             if (!rule.note.isNullOrBlank()) append(" · ${rule.note}")
                         }
@@ -1083,11 +863,36 @@ internal fun MiuixRecurringTransactionScreen(
             val selectableAssets = remember(assets) {
                 assets.filter { it.type == 0 || it.type == 1 }
             }
-            val assetLabels = remember(selectableAssets) {
-                listOf("不关联资产") + selectableAssets.map { acc ->
-                    if (acc.type == 1) "${acc.name}（负债）" else acc.name
+            // 关联端点细化到子项：无子项选资产项本身；有手动子项必选子项；
+            // 行情绑定/同花顺持仓子项不可选，纯同步账户不出现。
+            val subItemsLive by remember {
+                db.assetSubItemDao().getAllLive()
+            }.observeAsState(emptyList())
+            class RuleEndpoint(val assetId: Int, val subId: Int, val subName: String, val label: String)
+            val endpoints = remember(selectableAssets, subItemsLive) {
+                val subsByAsset = subItemsLive.orEmpty().groupBy { it.assetId }
+                buildList {
+                    add(RuleEndpoint(0, 0, "", "不关联资产"))
+                    selectableAssets.forEach { acc ->
+                        val subs = subsByAsset[acc.id].orEmpty()
+                        val manualSubs = subs.filter {
+                            it.source == com.example.budgetapp.database.AssetSubItem.SOURCE_MANUAL
+                        }
+                        when {
+                            subs.isEmpty() -> add(
+                                RuleEndpoint(acc.id, 0, "",
+                                    if (acc.type == 1) "${acc.name}（负债）" else acc.name.orEmpty())
+                            )
+                            manualSubs.isNotEmpty() -> manualSubs.forEach { sub ->
+                                add(RuleEndpoint(acc.id, sub.id, sub.name.orEmpty(),
+                                    "${acc.name} / ${sub.name}"))
+                            }
+                            else -> Unit
+                        }
+                    }
                 }
             }
+            val assetLabels = remember(endpoints) { endpoints.map { it.label } }
             var typeIdx by remember { mutableIntStateOf(0) }
             val cats = remember(typeIdx) {
                 if (typeIdx == 0) CategoryManager.getExpenseCategories(context)
@@ -1103,7 +908,16 @@ internal fun MiuixRecurringTransactionScreen(
             var unitIdx by remember { mutableIntStateOf(2) }
             var intervalStr by remember { mutableStateOf("1") }
             var noteStr by remember { mutableStateOf("") }
-            LaunchedEffect(showDialog, editingRule, selectableAssets) {
+            // cron 式组合选择：0每N天/周/月/年 1每月几号 2每周几 3每年几月几号 4工作日 5周末
+            val scheduleModeLabels = listOf("每 N 天/周/月/年", "每月几号", "每周几", "每年几月几号", "工作日", "周末")
+            var scheduleModeIdx by remember { mutableIntStateOf(0) }
+            var monthDays by remember { mutableStateOf<Set<String>>(emptySet()) }
+            var weekDays by remember { mutableStateOf<Set<String>>(emptySet()) }
+            var yearDatesStr by remember { mutableStateOf("") }
+            var triggerTimeStr by remember { mutableStateOf("00:00") }
+            var startDateStr by remember { mutableStateOf("") }
+            var endDateStr by remember { mutableStateOf("") }
+            LaunchedEffect(showDialog, editingRule, endpoints) {
                 if (showDialog) {
                     val r = editingRule
                     val nextType = if (r?.type == 1) 1 else 0
@@ -1112,12 +926,34 @@ internal fun MiuixRecurringTransactionScreen(
                     else CategoryManager.getIncomeCategories(context)
                     catIdx = nextCats.indexOf(r?.category).coerceAtLeast(0)
                     val targetAssetId = if (r != null) r.assetId else AssistantConfig(context).defaultAssetId
-                    val foundAssetIdx = selectableAssets.indexOfFirst { it.id == targetAssetId }
-                    assetIdx = if (foundAssetIdx >= 0) foundAssetIdx + 1 else 0
+                    val foundAssetIdx = endpoints.indexOfFirst {
+                        it.assetId == targetAssetId && it.subId == (r?.assetSubItemId ?: 0)
+                    }
+                    assetIdx = if (foundAssetIdx >= 0) foundAssetIdx else 0
                     amountStr = r?.let { String.format(Locale.US, "%.2f", it.amount) } ?: ""
                     unitIdx = unitKeys.indexOf(r?.periodUnit).let { if (it >= 0) it else 2 }
                     intervalStr = (r?.periodInterval ?: 1).toString()
                     noteStr = r?.note ?: ""
+                    val values = r?.scheduleValues.orEmpty().split(",")
+                        .map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+                    scheduleModeIdx = when (r?.scheduleMode) {
+                        "MONTH_DAYS" -> 1
+                        "WEEK_DAYS" -> when (values) {
+                            setOf("1", "2", "3", "4", "5") -> 4
+                            setOf("6", "7") -> 5
+                            else -> 2
+                        }
+                        "YEAR_DATES" -> 3
+                        else -> 0
+                    }
+                    monthDays = if (r?.scheduleMode == "MONTH_DAYS") values else emptySet()
+                    weekDays = if (r?.scheduleMode == "WEEK_DAYS") values else emptySet()
+                    yearDatesStr = if (r?.scheduleMode == "YEAR_DATES") r.scheduleValues.orEmpty() else ""
+                    triggerTimeStr = r?.triggerTime?.takeIf { it.isNotBlank() } ?: "00:00"
+                    val dateFmt = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.CHINA)
+                    startDateStr = dateFmt.format(java.util.Date(
+                        if (r != null && r.startDate > 0) r.startDate else System.currentTimeMillis()))
+                    endDateStr = if (r != null && r.endDate > 0) dateFmt.format(java.util.Date(r.endDate)) else ""
                 }
             }
 
@@ -1161,17 +997,110 @@ internal fun MiuixRecurringTransactionScreen(
                                 onSelectedIndexChange = { assetIdx = it }
                             )
                             SuperDropdown(
-                                title = "周期单位",
-                                items = unitLabels,
-                                selectedIndex = unitIdx,
-                                onSelectedIndexChange = { unitIdx = it }
+                                title = "重复方式",
+                                items = scheduleModeLabels,
+                                selectedIndex = scheduleModeIdx,
+                                onSelectedIndexChange = { scheduleModeIdx = it }
+                            )
+                            if (scheduleModeIdx == 0) {
+                                SuperDropdown(
+                                    title = "周期单位",
+                                    items = unitLabels,
+                                    selectedIndex = unitIdx,
+                                    onSelectedIndexChange = { unitIdx = it }
+                                )
+                            }
+                        }
+                        if (scheduleModeIdx == 1) {
+                            Text(text = "每月哪几天（可多选）", fontSize = 13.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ((1..31).map { it.toString() } + "L").forEach { d ->
+                                    val selected = d in monthDays
+                                    Text(
+                                        text = if (d == "L") "月末" else d,
+                                        fontSize = 13.sp,
+                                        color = if (selected) Color.White
+                                            else MiuixTheme.colorScheme.onSurface,
+                                        modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                                            .background(if (selected) MiuixTheme.colorScheme.primary
+                                                else MiuixTheme.colorScheme.surfaceContainer)
+                                            .clickable {
+                                                monthDays = if (selected) monthDays - d else monthDays + d
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (scheduleModeIdx == 2) {
+                            Text(text = "每周哪几天（可多选）", fontSize = 13.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("一", "二", "三", "四", "五", "六", "日")
+                                    .forEachIndexed { i, label ->
+                                        val d = (i + 1).toString()
+                                        val selected = d in weekDays
+                                        Text(
+                                            text = label,
+                                            fontSize = 13.sp,
+                                            color = if (selected) Color.White
+                                                else MiuixTheme.colorScheme.onSurface,
+                                            modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                                                .background(if (selected) MiuixTheme.colorScheme.primary
+                                                    else MiuixTheme.colorScheme.surfaceContainer)
+                                                .clickable {
+                                                    weekDays = if (selected) weekDays - d else weekDays + d
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                            }
+                        }
+                        if (scheduleModeIdx == 3) {
+                            TextField(
+                                value = yearDatesStr,
+                                onValueChange = { yearDatesStr = it },
+                                label = "每年日期（如 01-01,06-18）",
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                         TextField(
                             value = intervalStr,
                             onValueChange = { if (it.length <= 2 && it.all(Char::isDigit)) intervalStr = it },
-                            label = "间隔步长（如：1 表示每1${unitLabels[unitIdx]}）",
+                            label = when (scheduleModeIdx) {
+                                0 -> "间隔步长（如：1 表示每1${unitLabels[unitIdx]}）"
+                                1 -> "每 N 个月"
+                                2, 4, 5 -> "每 N 周"
+                                else -> "每 N 年"
+                            },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TextField(
+                                value = triggerTimeStr,
+                                onValueChange = { triggerTimeStr = it.trim() },
+                                label = "生效时刻 HH:mm",
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextField(
+                                value = startDateStr,
+                                onValueChange = { startDateStr = it.trim() },
+                                label = "开始日期",
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        TextField(
+                            value = endDateStr,
+                            onValueChange = { endDateStr = it.trim() },
+                            label = "结束日期（可选，yyyy-MM-dd）",
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -1196,12 +1125,52 @@ internal fun MiuixRecurringTransactionScreen(
                                         startDate = System.currentTimeMillis()
                                         currencySymbol = "¥"
                                     }
+                                    val endpoint = endpoints.getOrNull(assetIdx)
+                                    val schedValues = when (scheduleModeIdx) {
+                                        1 -> monthDays.sortedWith(
+                                            compareBy({ it == "L" }, { it.toIntOrNull() ?: 99 })
+                                        ).joinToString(",")
+                                        2 -> weekDays.sorted().joinToString(",")
+                                        3 -> yearDatesStr.split(",").map { it.trim() }
+                                            .filter { it.matches(Regex("\\d{2}-\\d{2}")) }
+                                            .joinToString(",")
+                                        4 -> "1,2,3,4,5"
+                                        5 -> "6,7"
+                                        else -> ""
+                                    }
+                                    if (scheduleModeIdx != 0 && schedValues.isEmpty()) {
+                                        Toast.makeText(context, "请选择重复日期", Toast.LENGTH_SHORT).show()
+                                        return@TextButton
+                                    }
                                     rule.type = typeIdx
                                     rule.amount = amt
                                     rule.category = cats.getOrElse(catIdx) { "其他" }
-                                    rule.assetId = if (assetIdx <= 0) 0 else selectableAssets.getOrNull(assetIdx - 1)?.id ?: 0
-                                    rule.periodUnit = unitKeys[unitIdx]
+                                    rule.assetId = endpoint?.assetId ?: 0
+                                    rule.assetSubItemId = endpoint?.subId ?: 0
+                                    rule.assetSubItemName = endpoint?.subName ?: ""
+                                    rule.scheduleMode = when (scheduleModeIdx) {
+                                        1 -> "MONTH_DAYS"
+                                        2, 4, 5 -> "WEEK_DAYS"
+                                        3 -> "YEAR_DATES"
+                                        else -> "INTERVAL"
+                                    }
+                                    rule.scheduleValues = schedValues
+                                    rule.periodUnit = when (scheduleModeIdx) {
+                                        1 -> "MONTH"
+                                        2, 4, 5 -> "WEEK"
+                                        3 -> "YEAR"
+                                        else -> unitKeys[unitIdx]
+                                    }
                                     rule.periodInterval = (intervalStr.toIntOrNull() ?: 1).coerceAtLeast(1)
+                                    rule.triggerTime = triggerTimeStr.ifBlank { "00:00" }
+                                    val dateFmt = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.CHINA)
+                                    try {
+                                        dateFmt.parse(startDateStr)?.let { rule.startDate = it.time }
+                                    } catch (_: Exception) { }
+                                    rule.endDate = try {
+                                        if (endDateStr.isBlank()) 0L
+                                        else dateFmt.parse(endDateStr)?.time ?: 0L
+                                    } catch (_: Exception) { 0L }
                                     rule.note = noteStr.trim()
                                     AppDatabase.databaseWriteExecutor.execute {
                                         if (editing == null) {
@@ -1213,6 +1182,8 @@ internal fun MiuixRecurringTransactionScreen(
                                             val unsettled = db.transactionDao().getUnsettledTransactionsByRuleSync(rule.id)
                                             unsettled?.forEach { tx ->
                                                 tx.assetId = rule.assetId
+                                                tx.assetSubItemId = rule.assetSubItemId
+                                                tx.assetSubItemName = rule.assetSubItemName
                                                 tx.amount = rule.amount
                                                 tx.category = rule.category
                                                 tx.type = rule.type

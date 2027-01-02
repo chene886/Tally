@@ -13,7 +13,7 @@ import java.util.concurrent.Executors;
 @Database(entities = {Transaction.class, AssetAccount.class, Goal.class, RecurringRule.class,
         CategoryVector.class, CategoryAnchor.class, LedgerEntity.class,
         LedgerMemberEntity.class, SplitExpenseEntity.class, PendingOpEntity.class, BigItem.class,
-        AssetSubItem.class}, version = 47, exportSchema = true)
+        AssetSubItem.class}, version = 48, exportSchema = true)
 public abstract class AppDatabase extends RoomDatabase {
 
     public abstract TransactionDao transactionDao();
@@ -585,6 +585,17 @@ public abstract class AppDatabase extends RoomDatabase {
         }
     };
 
+    // 【周期记账合并自动续费】47 -> 48：recurring_rules 加子项关联与 cron 式调度字段。
+    static final Migration MIGRATION_47_48 = new Migration(47, 48) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE `recurring_rules` ADD COLUMN `assetSubItemId` INTEGER NOT NULL DEFAULT 0");
+            database.execSQL("ALTER TABLE `recurring_rules` ADD COLUMN `assetSubItemName` TEXT DEFAULT ''");
+            database.execSQL("ALTER TABLE `recurring_rules` ADD COLUMN `scheduleMode` TEXT DEFAULT 'INTERVAL'");
+            database.execSQL("ALTER TABLE `recurring_rules` ADD COLUMN `scheduleValues` TEXT DEFAULT ''");
+        }
+    };
+
     private static void ensureDefaultLedgerRow(@NonNull SupportSQLiteDatabase db) {
         try (android.database.Cursor c = db.query("SELECT COUNT(*) FROM `ledgers`")) {
             if (c.moveToFirst() && c.getInt(0) == 0) {
@@ -676,7 +687,7 @@ public abstract class AppDatabase extends RoomDatabase {
                         MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
                         MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26,
                         MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29,
-                        MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41, MIGRATION_41_42, MIGRATION_42_43, MIGRATION_43_44, MIGRATION_44_45, MIGRATION_45_46, MIGRATION_46_47
+                        MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41, MIGRATION_41_42, MIGRATION_42_43, MIGRATION_43_44, MIGRATION_44_45, MIGRATION_45_46, MIGRATION_46_47, MIGRATION_47_48
                 );
         if (factory != null) {
             builder.openHelperFactory(factory);

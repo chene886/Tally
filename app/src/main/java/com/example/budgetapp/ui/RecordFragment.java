@@ -424,7 +424,7 @@ public class RecordFragment extends Fragment {
                 }
             }
         });
-        adapter.setRenewalItems(assistantConfig.getRenewalList());
+        adapter.setRenewalItems(com.example.budgetapp.util.RecurringTransactionManager.displayItemsCached(requireContext()));
         List<AssetAccount> initialAssets = viewModel.getAllAssets().getValue();
         if (initialAssets != null && !initialAssets.isEmpty()) {
             cachedAssets = initialAssets;
@@ -898,7 +898,6 @@ public class RecordFragment extends Fragment {
     public void onResume() {
         super.onResume();
         if (miuixRecordPage != null) {
-            checkAutoRenewalDeduction();
             miuixRecordPage.refresh();
             return;
         }
@@ -926,7 +925,6 @@ public class RecordFragment extends Fragment {
                 }
             }
         }
-        checkAutoRenewalDeduction();
 
         // 【新增】：根据模式动态调整本界面透明度
         SharedPreferences prefs = requireContext().getSharedPreferences("app_prefs", Context.MODE_PRIVATE);
@@ -1064,59 +1062,7 @@ public class RecordFragment extends Fragment {
         }
     }
 
-    private void checkAutoRenewalDeduction() {
-        List<RenewalItem> renewalList = assistantConfig.getRenewalList();
-        if (renewalList.isEmpty()) return;
-
-        LocalDate today = LocalDate.now();
-        String todayStr = today.toString();
-        String lastCheckDate = assistantConfig.getLastRenewalDate();
-
-        if (todayStr.equals(lastCheckDate)) return;
-
-        int defaultAssetId = assistantConfig.getDefaultAssetId();
-
-        // 替换 checkAutoRenewalDeduction 中的循环逻辑
-        for (RenewalItem item : renewalList) {
-            // 【关键修复】：调用新的辅助方法
-            if (isRenewalDate(item, today)) {
-                executeAutoDeduction(item, defaultAssetId, todayStr);
-            }
-        }
-
-        assistantConfig.setLastRenewalDate(todayStr);
-    }
-
-    private void executeAutoDeduction(RenewalItem item, int assetId, String todayStr) {
-        double amount = item.amount;
-        String object = item.object;
-        long timestamp = System.currentTimeMillis();
-
-        Transaction t = new Transaction(timestamp, 0, "自动续费", amount, object, "系统自动扣费");
-        t.assetId = assetId != -1 ? assetId : 0;
-
-        viewModel.addTransaction(t);
-
-        if (t.assetId != 0) {
-            viewModel.getAllAssets().observe(getViewLifecycleOwner(), assets -> {
-                if (assets != null) {
-                    for (AssetAccount a : assets) {
-                        if (a.id == t.assetId) {
-                            if (a.type == 0) {
-                                a.amount -= amount;
-                            } else if (a.type == 1 || a.type == 2) { // 【修改这里】兼容借出
-                                a.amount += amount;
-                            }
-                            viewModel.updateAsset(a);
-                            break;
-                        }
-                    }
-                }
-            });
-        }
-        com.example.budgetapp.util.BookkeepingToastHelper.show(
-                getContext(), "自动续费记账", 0, amount, "自动续费", "", object);
-    }
+    // 自动续费已合并进周期记账：扣款由周期规则生成账单并激活，不再单独扣款。
 
     private void showCustomDatePicker() {
         if (getContext() == null) return;
@@ -1276,7 +1222,7 @@ public class RecordFragment extends Fragment {
             if (calendarPager.getCurrentItem() != targetPos) {
                 calendarPager.setCurrentItem(targetPos, direction != 0);
             }
-            adapter.setRenewalItems(assistantConfig.getRenewalList());
+            adapter.setRenewalItems(com.example.budgetapp.util.RecurringTransactionManager.displayItemsCached(requireContext()));
             if (selectedDate != null && YearMonth.from(selectedDate).equals(currentMonth)) {
                 adapter.setSelectedDate(selectedDate, currentMonth);
             }
@@ -1531,19 +1477,19 @@ public class RecordFragment extends Fragment {
         }
 
         // 替换 updateDetailDialogData 中的循环逻辑
-        List<RenewalItem> renewals = assistantConfig.getRenewalList();
+        List<RenewalItem> renewals = com.example.budgetapp.util.RecurringTransactionManager.displayItemsCached(requireContext());
         for (RenewalItem item : renewals) {
             // 【关键修复】：调用新的辅助方法
             if (isRenewalDate(item, date)) {
                 String objectName = item.object;
                 boolean alreadyExecuted = dayList.stream().anyMatch(t ->
-                        "自动续费".equals(t.category) && objectName.equals(t.note));
+                        "周期记账".equals(t.category) && objectName.equals(t.note));
 
                 if (!alreadyExecuted) {
                     Transaction preview = new Transaction();
                     preview.amount = item.amount;
                     preview.type = 0;
-                    preview.category = "自动续费";
+                    preview.category = "周期记账";
                     preview.note = objectName;
                     preview.remark = "PREVIEW_BILL";
                     preview.date = date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();

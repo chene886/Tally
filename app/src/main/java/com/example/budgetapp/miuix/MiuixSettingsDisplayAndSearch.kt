@@ -151,9 +151,6 @@ internal fun buildSettingsSearchItems(
     add(SettingsSearchItem("周期记账设置", "按日 / 周 / 月自动生成固定收支账单", "核心记账", "zqjz recurring 周期 定时 固定 房租 工资") {
         onNavigate(MiuixSettingsRoute.RecurringTransaction)
     })
-    add(SettingsSearchItem("自动续费设置", "管理会员订阅扣款与到期提醒", "核心记账", "zdxf renewal 自动续费 订阅 会员 提醒") {
-        onNavigate(MiuixSettingsRoute.AutoRenewal)
-    })
     add(SettingsSearchItem("货币单位设置", "开启与切换默认货币符号与多币种显示", "核心记账", "hbdw currency 货币 币种 符号 人民币 美元") {
         onNavigate(MiuixSettingsRoute.CurrencySettings)
     })

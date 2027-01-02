@@ -483,10 +483,6 @@ public class SettingsActivity extends AppCompatActivity {
             startActivity(new Intent(this, CurrencySettingsActivity.class));
         });
 
-        findViewById(R.id.btn_auto_renewal_setting).setOnClickListener(v -> {
-            startActivity(new Intent(this, AutoRenewalActivity.class));
-        });
-
         // 周期记账设置
         findViewById(R.id.btn_recurring_transaction).setOnClickListener(v -> {
             startActivity(new Intent(this, RecurringTransactionActivity.class));

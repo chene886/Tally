@@ -565,6 +565,10 @@ public class BackupManager {
                 for (com.example.budgetapp.database.RecurringRule rule : restoreData.recurringRules) {
                     if (rule == null) continue;
                     rule.id = 0;
+                    // 旧备份无调度/子项字段：回填默认值按原间隔周期运行
+                    if (rule.scheduleMode == null) rule.scheduleMode = "INTERVAL";
+                    if (rule.scheduleValues == null) rule.scheduleValues = "";
+                    if (rule.assetSubItemName == null) rule.assetSubItemName = "";
                     db.recurringRuleDao().insert(rule);
                 }
             }

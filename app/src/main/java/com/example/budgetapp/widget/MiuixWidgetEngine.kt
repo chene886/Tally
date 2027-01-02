@@ -335,15 +335,15 @@ object MiuixWidgetEngine {
             }
         }
 
-        // 2. 自动续费项目
-        val renewals = AssistantConfig(appCtx).renewalList.orEmpty()
+        // 2. 周期记账项目（自动续费已合并）
+        val renewals = com.example.budgetapp.util.RecurringTransactionManager.displayItemsCached(appCtx)
         for (item in renewals) {
             val nextDate = computeNextRenewalDate(item, today) ?: continue
             val daysUntil = ChronoUnit.DAYS.between(today, nextDate).toInt().coerceAtLeast(0)
             list.add(
                 UpcomingObligation(
-                    title = if (!item.`object`.isNullOrBlank()) item.`object` else "自动续费",
-                    typeLabel = "自动续费",
+                    title = if (!item.`object`.isNullOrBlank()) item.`object` else "周期记账",
+                    typeLabel = "周期记账",
                     amount = item.amount.toDouble(),
                     daysUntil = daysUntil,
                     dueDateText = "${nextDate.monthValue}月${nextDate.dayOfMonth}日",

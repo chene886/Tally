@@ -2293,18 +2293,18 @@ public class DetailsFragment extends Fragment {
             List<Transaction> dayList = rangeList != null ? new ArrayList<>(rangeList) : new ArrayList<>();
 
             // 添加自动续费预览
-            List<com.example.budgetapp.database.RenewalItem> renewals = assistantConfig.getRenewalList();
+            List<com.example.budgetapp.database.RenewalItem> renewals = com.example.budgetapp.util.RecurringTransactionManager.displayItemsCached(requireContext());
             for (com.example.budgetapp.database.RenewalItem item : renewals) {
                 if (isRenewalDate(item, date)) {
                     String objectName = item.object;
                     boolean alreadyExecuted = dayList.stream().anyMatch(t ->
-                            "自动续费".equals(t.category) && objectName.equals(t.note));
+                            "周期记账".equals(t.category) && objectName.equals(t.note));
 
                     if (!alreadyExecuted) {
                         Transaction preview = new Transaction();
                         preview.amount = item.amount;
                         preview.type = 0;
-                        preview.category = "自动续费";
+                        preview.category = "周期记账";
                         preview.note = objectName;
                         preview.remark = "PREVIEW_BILL";
                         preview.date = date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();

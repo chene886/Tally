@@ -352,10 +352,6 @@ fun MiuixSettingsScreen(
                                             onClick = { navState.push(MiuixSettingsRoute.RecurringTransaction) }
                                         )
                                         SuperArrow(
-                                            title = "自动续费设置",
-                                            onClick = { navState.push(MiuixSettingsRoute.AutoRenewal) }
-                                        )
-                                        SuperArrow(
                                             title = "货币单位设置",
                                             onClick = { navState.push(MiuixSettingsRoute.CurrencySettings) }
                                         )
@@ -729,7 +725,11 @@ fun MiuixSettingsScreen(
                     viewModel = financeViewModel,
                     onBack = popPage
                 )
-                MiuixSettingsRoute.AutoRenewal -> MiuixAutoRenewalScreen(onBack = popPage)
+                // 自动续费已合并进周期记账，旧路由直达周期记账
+                MiuixSettingsRoute.AutoRenewal -> MiuixRecurringTransactionScreen(
+                    viewModel = financeViewModel,
+                    onBack = popPage
+                )
                 MiuixSettingsRoute.OvertimeSettings -> MiuixOvertimeSettingsPage(onBack = popPage)
                 MiuixSettingsRoute.AiSetting -> MiuixAiSettingScreen(onBack = popPage)
                 is MiuixSettingsRoute.AiModelManager -> MiuixAiModelManagerScreen(

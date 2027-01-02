@@ -180,7 +180,7 @@ class MiuixRecordPage(
     private var hideOvertime by mutableStateOf(ThemeConfig.isHideOvertimeEnabled(activity))
     private var showSettings by mutableStateOf(!prefs.getBoolean("minimalist_mode", false))
     private var aaTakeoverLedgerId by mutableLongStateOf(AaQuickRecordHelper.getTakeoverLedgerId(activity))
-    private var renewalItems by mutableStateOf(assistantConfig.renewalList.toList())
+    private var renewalItems by mutableStateOf(com.example.budgetapp.util.RecurringTransactionManager.displayItemsCached(activity))
     private var budgetRevision by mutableIntStateOf(0)
     private var yearDataRevision by mutableIntStateOf(0)
     private val glassRefreshTick = mutableIntStateOf(0)
@@ -280,7 +280,7 @@ class MiuixRecordPage(
         if (hideOvertime && filter in 3..4) filter = 0
         showSettings = !prefs.getBoolean("minimalist_mode", false)
         aaTakeoverLedgerId = AaQuickRecordHelper.getTakeoverLedgerId(activity)
-        renewalItems = assistantConfig.renewalList.toList()
+        renewalItems = com.example.budgetapp.util.RecurringTransactionManager.displayItemsCached(activity)
         budgetRevision++
         invalidateRecordYearMonthsCache()
         yearDataRevision++

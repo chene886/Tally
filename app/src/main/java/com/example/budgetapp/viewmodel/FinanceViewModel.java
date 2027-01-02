@@ -948,40 +948,7 @@ public class FinanceViewModel extends AndroidViewModel {
             com.example.budgetapp.BackupManager.triggerAutoUploadIfEnabled(getApplication());
         });
     }
-    /**
-     * 处理自动续费扣款逻辑
-     */
-    public void processAutoRenewal(RenewalItem renewal, int assetId) {
-        AppDatabase.databaseWriteExecutor.execute(() -> {
-            AssetAccount asset = assetDao.getAssetByIdSync(assetId);
-            boolean canProcess = false;
-            if (asset != null) {
-                if (asset.type == 0 && asset.amount >= renewal.amount) {
-                    adjustAssetAmount(asset, -renewal.amount);
-                    canProcess = true;
-                } else if (asset.type == 1 || asset.type == 2) { // 【修改这里】兼容借出
-                    adjustAssetAmount(asset, renewal.amount);
-                    canProcess = true;
-                }
-            }
-
-            if (canProcess) {
-                assetDao.update(asset);
-                // 生成对应的账单明细
-                Transaction transaction = new Transaction();
-                transaction.amount = renewal.amount;
-                transaction.type = 0;
-                transaction.category = "自动续费";
-                transaction.note = "项目: " + renewal.object;
-                transaction.date = System.currentTimeMillis();
-                transaction.assetId = assetId;
-                com.example.budgetapp.util.TagManager.autoPopulateTagsIfNeeded(getApplication(), transaction);
-                transactionDao.insert(transaction);
-                com.example.budgetapp.BackupManager.triggerAutoUploadIfEnabled(getApplication());
-                notifyWidgetUpdate(); // 【新增】
-            }
-        });
-    }
+    // 自动续费已合并进周期记账，扣款逻辑删除。
 
     // ================= 业务逻辑：撤回与自动续费 =================
     // (在 ViewModel 中新增转移方法)

@@ -1,5 +1,6 @@
 package com.example.budgetapp.database;
 
+import androidx.room.ColumnInfo;
 import androidx.room.Entity;
 import androidx.room.PrimaryKey;
 
@@ -18,7 +19,23 @@ public class RecurringRule {
     public String category;           // 一级分类
     public String subCategory;        // 二级分类 (可选)
     public int assetId;               // 关联资产账户 ID
-    
+    /** 关联子项 ID（资产项有子项时必选手动子项；行情绑定/同花顺持仓不可选）。 */
+    @ColumnInfo(defaultValue = "0")
+    public int assetSubItemId = 0;
+    @ColumnInfo(defaultValue = "''")
+    public String assetSubItemName = "";
+    /**
+     * 调度模式（cron 式结构，UI 组合选择不用写表达式）：
+     * INTERVAL 每N天/周/月/年（periodUnit+periodInterval）；
+     * MONTH_DAYS 每月几号多选（scheduleValues 如 "1,15,L"，L=月末，间隔为每N月）；
+     * WEEK_DAYS 每周几多选（"1,3,5"，1=周一..7=周日，工作日/周末为预设，间隔为每N周）；
+     * YEAR_DATES 每年几月几号（"01-01,06-18"，间隔为每N年）。
+     */
+    @ColumnInfo(defaultValue = "'INTERVAL'")
+    public String scheduleMode = "INTERVAL";
+    @ColumnInfo(defaultValue = "''")
+    public String scheduleValues = "";
+
     public String periodUnit;         // 周期单位: "DAY", "WEEK", "MONTH", "YEAR"
     public int periodInterval;        // 周期步长: 如 1(每月), 2(每2周)
     

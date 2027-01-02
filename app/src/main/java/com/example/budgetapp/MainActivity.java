@@ -499,7 +499,7 @@ public class MainActivity extends AppCompatActivity {
                 return;
             }
             if (com.example.budgetapp.widget.MiuixWidgetEngine.ACTION_AUTO_RENEWAL.equals(action)) {
-                startActivity(new Intent(MainActivity.this, com.example.budgetapp.ui.AutoRenewalActivity.class));
+                startActivity(new Intent(MainActivity.this, com.example.budgetapp.ui.RecurringTransactionActivity.class));
                 return;
             }
             if (com.example.budgetapp.widget.MiuixWidgetEngine.ACTION_FINANCIAL_REPORT.equals(action)) {

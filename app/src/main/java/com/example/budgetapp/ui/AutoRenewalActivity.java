@@ -34,11 +34,11 @@ public class AutoRenewalActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 自动续费已合并进周期记账，旧入口直达周期记账
+        startActivity(new android.content.Intent(this, RecurringTransactionActivity.class));
+        finish();
+        if (true) return;
         setupImmersion();
-        if (com.example.budgetapp.util.ThemeConfig.isMiuixMode(this)) {
-            com.example.budgetapp.miuix.MiuixAutoRenewalEntry.attach(this);
-            return;
-        }
         setContentView(R.layout.activity_auto_renewal);
 
         View rootView = findViewById(R.id.root_layout);
