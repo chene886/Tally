@@ -84,7 +84,8 @@ fun AssetSubItemsSection(
     assetId: Int,
     isEdit: Boolean,
     colorOptions: List<String>,
-    onSubItemsChanged: (Int, Double) -> Unit
+    onSubItemsChanged: (Int, Double) -> Unit,
+    onDraggingChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val hostView = LocalView.current
@@ -192,7 +193,7 @@ fun AssetSubItemsSection(
                                 )
                             } else {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -219,7 +220,7 @@ fun AssetSubItemsSection(
                                 }
                                 if (subEditMode && subItems.size > 1) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -257,16 +258,18 @@ fun AssetSubItemsSection(
                                         }
                                     }
                                 }
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                                        .height(0.5.dp)
+                                        .background(MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.25f))
+                                )
                                 val rowHeightPx = subRowHeightPx
+                                // 编辑与非编辑一致：限高容器内部滚动，不随子项数无限撑高；
+                                // 拖动期间禁用内层滚动，外层由 onDraggingChanged 锁定。
                                 Column(
                                     modifier = Modifier.fillMaxWidth()
-                                        .then(
-                                            if (subEditMode) {
-                                                Modifier.heightIn(max = 360.dp).verticalScroll(subListScroll)
-                                            } else {
-                                                Modifier
-                                            }
-                                        )
+                                        .heightIn(max = 360.dp)
+                                        .verticalScroll(subListScroll, enabled = draggingSubId == 0)
                                         .onSizeChanged { subListHeightPx = it.height.toFloat() }
                                 ) {
                                 subItems.forEach { sub ->
@@ -348,6 +351,7 @@ fun AssetSubItemsSection(
                                                             down.consume()
                                                             hostView.parent?.requestDisallowInterceptTouchEvent(true)
                                                             draggingSubId = sub.id
+                                                            onDraggingChanged(true)
                                                             dragOffsetY = 0f
                                                             try {
                                                                 var up = false
@@ -380,6 +384,7 @@ fun AssetSubItemsSection(
                                                             } finally {
                                                                 hostView.parent?.requestDisallowInterceptTouchEvent(false)
                                                                 draggingSubId = 0
+                                                                onDraggingChanged(false)
                                                                 dragOffsetY = 0f
                                                                 persistSubOrder()
                                                             }

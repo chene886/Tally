@@ -1081,21 +1081,24 @@ class MiuixAssetsPage(
                     Spacer(modifier = Modifier.width(10.dp))
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = (if (sub.pinned) "📌 " else "") + sub.name.orEmpty(),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = mainTextColor
-                    )
-                    val leftSubText = buildString {
-                        append(subText)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = (if (sub.pinned) "📌 " else "") + sub.name.orEmpty(),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = mainTextColor
+                        )
                         if (pct != null) {
-                            if (isNotEmpty()) append(" · ")
-                            append(String.format(Locale.CHINA, "占该项 %.1f%%", pct))
+                            Text(
+                                text = String.format(Locale.CHINA, "占该项 %.1f%%", pct),
+                                fontSize = 12.sp,
+                                color = subTextColor,
+                                modifier = Modifier.padding(start = 6.dp)
+                            )
                         }
                     }
-                    if (leftSubText.isNotEmpty()) {
-                        Text(text = leftSubText, fontSize = 12.sp, color = subTextColor)
+                    if (subText.isNotEmpty()) {
+                        Text(text = subText, fontSize = 12.sp, color = subTextColor)
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
@@ -1213,12 +1216,22 @@ class MiuixAssetsPage(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = pos.optString("name").ifEmpty { pos.optString("code") },
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.onSurface
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = pos.optString("name").ifEmpty { pos.optString("code") },
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onSurface
+                        )
+                        if (pct != null) {
+                            Text(
+                                text = String.format(Locale.CHINA, "占账户 %.1f%%", pct),
+                                fontSize = 12.sp,
+                                color = colors.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(start = 6.dp)
+                            )
+                        }
+                    }
                     val sub = buildString {
                         val code = pos.optString("code")
                         if (code.isNotEmpty()) append(code)
@@ -1231,15 +1244,8 @@ class MiuixAssetsPage(
                             append(String.format(Locale.CHINA, "现价 %.2f", pos.optDouble("price")))
                         }
                     }
-                    val leftSub = buildString {
-                        append(sub)
-                        if (pct != null) {
-                            if (isNotEmpty()) append(" · ")
-                            append(String.format(Locale.CHINA, "占账户 %.1f%%", pct))
-                        }
-                    }
-                    if (leftSub.isNotEmpty()) {
-                        Text(text = leftSub, fontSize = 12.sp, color = colors.onSurfaceVariantSummary)
+                    if (sub.isNotEmpty()) {
+                        Text(text = sub, fontSize = 12.sp, color = colors.onSurfaceVariantSummary)
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {

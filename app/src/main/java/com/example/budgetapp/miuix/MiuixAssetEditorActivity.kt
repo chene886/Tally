@@ -376,6 +376,7 @@ private fun MiuixAssetEditorForm(
     }
     // 有子项时金额由子项汇总，编辑页不可直接改总额
     var subItemCount by remember(existing?.id) { mutableIntStateOf(0) }
+    var subItemDragging by remember { mutableStateOf(false) }
     var currencyIndex by remember(existing?.id) {
         val sym = existing?.currencySymbol?.takeIf { it.isNotEmpty() } ?: "¥"
         mutableIntStateOf(currencySymbols.indexOf(sym).coerceAtLeast(0))
@@ -554,6 +555,7 @@ private fun MiuixAssetEditorForm(
     ) { innerPadding, listState ->
         LazyColumn(
             state = listState,
+            userScrollEnabled = !subItemDragging,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 16.dp,
@@ -1076,7 +1078,8 @@ private fun MiuixAssetEditorForm(
                         onSubItemsChanged = { count, sum ->
                             subItemCount = count
                             if (count > 0) amountText = String.format(Locale.US, "%.2f", sum)
-                        }
+                        },
+                        onDraggingChanged = { subItemDragging = it }
                     )
                 }
             }
