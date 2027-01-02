@@ -76,8 +76,10 @@ public final class SubItemQuoteManager {
                 msg = "行情刷新失败，已保留原金额";
             }
             if (callback != null) {
+                final boolean okFinal = ok;
+                final String msgFinal = msg;
                 new android.os.Handler(android.os.Looper.getMainLooper())
-                        .post(() -> callback.onDone(ok, msg));
+                        .post(() -> callback.onDone(okFinal, msgFinal));
             }
         }).start();
     }
