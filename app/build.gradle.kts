@@ -33,12 +33,12 @@ android {
         buildConfigField("String", "DEFAULT_AA_SYNC_HOST", "\"$defaultAaSyncHost\"")
     }
 
-    // 按 ABI 分包输出 arm64-v8a / armeabi-v7a 独立 APK，单包立省约 18MB
+    // 只打 arm64-v8a（用户手机架构），构建提速
     splits {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a")
+            include("arm64-v8a")
             isUniversalApk = false
         }
     }
