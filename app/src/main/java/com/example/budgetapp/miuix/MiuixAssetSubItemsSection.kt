@@ -4,7 +4,8 @@ import android.graphics.Color as AndroidColor
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,7 +27,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -261,36 +264,50 @@ fun AssetSubItemsSection(
                                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                                 modifier = Modifier
                                                     .pointerInput(sub.id) {
-                                                        detectVerticalDragGestures(
-                                                            onDragStart = {
-                                                                draggingSubId = sub.id
-                                                                dragOffsetY = 0f
-                                                            },
-                                                            onDragEnd = {
-                                                                draggingSubId = 0
-                                                                dragOffsetY = 0f
-                                                                persistSubOrder()
-                                                            },
-                                                            onDragCancel = {
-                                                                draggingSubId = 0
-                                                                dragOffsetY = 0f
-                                                                persistSubOrder()
-                                                            }
-                                                        ) { change, dragAmount ->
-                                                            change.consume()
-                                                            dragOffsetY += dragAmount
-                                                            val steps = kotlin.math.round(dragOffsetY / rowHeightPx).toInt()
-                                                            if (steps != 0) {
-                                                                val cur = subItems.indexOfFirst { it.id == sub.id }
-                                                                val target = (cur + steps).coerceIn(0, subItems.lastIndex)
-                                                                if (target != cur) {
-                                                                    val moved = subItems.toMutableList()
-                                                                    val itm = moved.removeAt(cur)
-                                                                    moved.add(target, itm)
-                                                                    subItems = moved
-                                                                    dragOffsetY -= (target - cur) * rowHeightPx
-                                                                    HapticUtils.tick(hostView)
+                                                        // 按下手柄即独占手势：Initial 阶段消费事件，
+                                                        // 外层 LazyColumn 滚动拿不到这次触摸；松手恢复。
+                                                        awaitEachGesture {
+                                                            val down = awaitFirstDown(
+                                                                requireUnconsumed = false,
+                                                                pass = PointerEventPass.Initial
+                                                            )
+                                                            down.consume()
+                                                            hostView.parent?.requestDisallowInterceptTouchEvent(true)
+                                                            draggingSubId = sub.id
+                                                            dragOffsetY = 0f
+                                                            try {
+                                                                var up = false
+                                                                while (!up) {
+                                                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                                                        ?: event.changes.firstOrNull()
+                                                                    if (change == null) break
+                                                                    val dragAmount = change.positionChange().y
+                                                                    change.consume()
+                                                                    if (!change.pressed) {
+                                                                        up = true
+                                                                    } else if (dragAmount != 0f) {
+                                                                        dragOffsetY += dragAmount
+                                                                        val steps = kotlin.math.round(dragOffsetY / rowHeightPx).toInt()
+                                                                        if (steps != 0) {
+                                                                            val cur = subItems.indexOfFirst { it.id == sub.id }
+                                                                            val target = (cur + steps).coerceIn(0, subItems.lastIndex)
+                                                                            if (target != cur && cur >= 0) {
+                                                                                val moved = subItems.toMutableList()
+                                                                                val itm = moved.removeAt(cur)
+                                                                                moved.add(target, itm)
+                                                                                subItems = moved
+                                                                                dragOffsetY -= (target - cur) * rowHeightPx
+                                                                                HapticUtils.tick(hostView)
+                                                                            }
+                                                                        }
+                                                                    }
                                                                 }
+                                                            } finally {
+                                                                hostView.parent?.requestDisallowInterceptTouchEvent(false)
+                                                                draggingSubId = 0
+                                                                dragOffsetY = 0f
+                                                                persistSubOrder()
                                                             }
                                                         }
                                                     }
