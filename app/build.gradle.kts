@@ -172,31 +172,19 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
 }
 
-// 临时诊断（反射版，重触发构建）：把编译错误行输出为 GitHub Actions annotation（定位后移除）
-val diagCaptured = java.util.Collections.synchronizedList(mutableListOf<String>())
-try {
-    val services = gradle.javaClass.getMethod("getServices").invoke(gradle)
-    val lmClass = Class.forName("org.gradle.internal.logging.LoggingManagerInternal")
-    val lm = services.javaClass.getMethod("get", Class::class.java).invoke(services, lmClass)
-    val listenerClass = Class.forName("org.gradle.internal.logging.OutputEventListener")
-    val proxy = java.lang.reflect.Proxy.newProxyInstance(
-        listenerClass.classLoader, arrayOf(listenerClass)
-    ) { _, method, args ->
-        if (method.name == "onOutput" && args != null && args.isNotEmpty()) {
-            try {
-                val m = args[0].javaClass.getMethod("getMessage").invoke(args[0]) as? String ?: ""
-                if (m.contains("e: file") || m.contains("error:") || m.contains("FAILED") || m.contains("What went wrong")) {
-                    diagCaptured.add(m.replace("\n", " | ").take(900))
-                }
-            } catch (e: Exception) { }
+// 临时诊断v2：任务失败信息输出为 annotation（定位后移除）
+println("::warning::diag v2 installed")
+gradle.addListener(object : org.gradle.api.execution.TaskExecutionListener {
+    override fun beforeExecute(task: org.gradle.api.Task) {}
+    override fun afterExecute(task: org.gradle.api.Task, state: org.gradle.api.tasks.TaskState) {
+        val f = state.failure
+        if (f != null) {
+            var e: Throwable? = f
+            var depth = 0
+            while (e != null && depth < 6) {
+                println("::error::TASK " + task.path + " FAIL[" + depth + "] " + (e.message ?: e.javaClass.name).replace("\n", " | ").take(1500))
+                e = e.cause; depth++
+            }
         }
-        null
     }
-    lmClass.getMethod("addOutputEventListener", listenerClass).invoke(lm, proxy)
-    println("::warning::diag listener installed")
-} catch (e: Exception) {
-    println("::warning::diag setup failed: ${e.message}")
-}
-gradle.buildFinished {
-    diagCaptured.take(25).forEach { println("::error::$it") }
-}
+})
