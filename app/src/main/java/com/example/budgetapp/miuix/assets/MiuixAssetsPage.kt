@@ -836,7 +836,13 @@ class MiuixAssetsPage(
     ) {
         val secSyncTime = ThsSecuritiesSync.lastSyncTime(activity)
         val secAccount = remember(item.id, secSyncTime) { securitiesAccountForAsset(item.id) }
-        var holdingsExpanded by remember(item.id) { mutableStateOf(false) }
+        // 子项展开状态持久化（仿分类折叠）：存展开资产项 ID 集合，关 App 重进保持
+        var holdingsExpanded by remember(item.id) {
+            mutableStateOf(
+                assetDisplayPrefs.getStringSet("expanded_asset_subitems", emptySet())
+                    ?.contains(item.id.toString()) == true
+            )
+        }
         // 子项/持仓展开区在资产项卡片内部展示（不再单独出小卡片）；
         // 添加/编辑/排序子项在资产项编辑页管理，资产页只看。
         val subItemsContent: @Composable () -> Unit = {
@@ -851,6 +857,14 @@ class MiuixAssetsPage(
                     onToggle = {
                         HapticUtils.tap(hostView, HapticUtils.Scope.TAB_FILTER)
                         holdingsExpanded = !holdingsExpanded
+                        val expandedIds = assetDisplayPrefs
+                            .getStringSet("expanded_asset_subitems", emptySet())
+                            ?.toMutableSet() ?: mutableSetOf()
+                        if (holdingsExpanded) expandedIds.add(item.id.toString())
+                        else expandedIds.remove(item.id.toString())
+                        assetDisplayPrefs.edit()
+                            .putStringSet("expanded_asset_subitems", expandedIds)
+                            .apply()
                     }
                 )
                 if (holdingsExpanded) {
