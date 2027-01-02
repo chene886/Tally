@@ -868,6 +868,15 @@ public class BackupManager {
             if (item.sourceKey == null) item.sourceKey = "";
             if (item.customColorHex == null) item.customColorHex = "";
             if (item.svgIcon == null) item.svgIcon = "";
+            // 旧备份（加密/明文同理，解密后同为 JSON）无子项币种字段：
+            // 显式回填父资产项币种，避免父项切默认货币后口径漂移
+            if (item.currencySymbol == null || item.currencySymbol.trim().isEmpty()) {
+                com.example.budgetapp.database.AssetAccount parent =
+                        db.assetAccountDao().getAssetByIdSync(newAssetId);
+                item.currencySymbol = parent != null && parent.currencySymbol != null
+                        && !parent.currencySymbol.trim().isEmpty()
+                        ? parent.currencySymbol.trim() : "¥";
+            }
             db.assetSubItemDao().insert(item);
             parents.add(newAssetId);
         }

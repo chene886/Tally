@@ -173,7 +173,7 @@ private fun MiuixAssetTransferScreen(
                         add(
                             Endpoint(
                                 acc, sub,
-                                "${acc.name} / ${sub.name} ($sym${String.format(Locale.US, "%.2f", sub.amount)})"
+                                "${acc.name} / ${sub.name} (${com.example.budgetapp.database.AssetSubItemManager.effectiveCurrency(sub, acc)}${String.format(Locale.US, "%.2f", sub.amount)})"
                             )
                         )
                     }
@@ -232,15 +232,21 @@ private fun MiuixAssetTransferScreen(
             conversionHint = null
             return@LaunchedEffect
         }
-        val fromAcc = endpoints.getOrNull(fromIndex - 1)?.asset
-        val toAcc = endpoints.getOrNull(toIndex - 1)?.asset
+        val fromEp = endpoints.getOrNull(fromIndex - 1)
+        val toEp = endpoints.getOrNull(toIndex - 1)
+        val fromAcc = fromEp?.asset
+        val toAcc = toEp?.asset
         val amount = amountText.trim().toDoubleOrNull()
         if (fromAcc == null || toAcc == null || amount == null || amount <= 0.0) {
             conversionHint = null
             return@LaunchedEffect
         }
-        val fromSym = if (!fromAcc.currencySymbol.isNullOrEmpty()) fromAcc.currencySymbol else "¥"
-        val toSym = if (!toAcc.currencySymbol.isNullOrEmpty()) toAcc.currencySymbol else "¥"
+        val fromSym = if (fromEp?.sub != null)
+            com.example.budgetapp.database.AssetSubItemManager.effectiveCurrency(fromEp.sub, fromAcc)
+        else if (!fromAcc.currencySymbol.isNullOrEmpty()) fromAcc.currencySymbol else "¥"
+        val toSym = if (toEp?.sub != null)
+            com.example.budgetapp.database.AssetSubItemManager.effectiveCurrency(toEp.sub, toAcc)
+        else if (!toAcc.currencySymbol.isNullOrEmpty()) toAcc.currencySymbol else "¥"
         val fromCode = ExchangeRateManager.symbolToCurrencyCode(fromSym)
         val toCode = ExchangeRateManager.symbolToCurrencyCode(toSym)
         if (fromCode == toCode) {

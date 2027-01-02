@@ -467,7 +467,7 @@ public class FinanceViewModel extends AndroidViewModel {
             return;
         }
         AssetAccount shadow = new AssetAccount(asset.name, sub.amount, asset.type);
-        shadow.currencySymbol = asset.currencySymbol;
+        shadow.currencySymbol = AssetSubItemManager.effectiveCurrency(sub, asset);
         applyAssetBalanceCore(shadow, tx);
         sub.amount = shadow.amount;
         sub.updatedAt = System.currentTimeMillis();
@@ -488,7 +488,7 @@ public class FinanceViewModel extends AndroidViewModel {
             return;
         }
         AssetAccount shadow = new AssetAccount(asset.name, sub.amount, asset.type);
-        shadow.currencySymbol = asset.currencySymbol;
+        shadow.currencySymbol = AssetSubItemManager.effectiveCurrency(sub, asset);
         revertAssetBalanceCore(shadow, tx);
         sub.amount = shadow.amount;
         sub.updatedAt = System.currentTimeMillis();
@@ -508,7 +508,7 @@ public class FinanceViewModel extends AndroidViewModel {
             return;
         }
         AssetAccount shadow = new AssetAccount(targetAsset.name, sub.amount, targetAsset.type);
-        shadow.currencySymbol = targetAsset.currencySymbol;
+        shadow.currencySymbol = AssetSubItemManager.effectiveCurrency(sub, targetAsset);
         applyTransferTargetBalanceCore(shadow, tx);
         sub.amount = shadow.amount;
         sub.updatedAt = System.currentTimeMillis();
@@ -529,7 +529,7 @@ public class FinanceViewModel extends AndroidViewModel {
             return;
         }
         AssetAccount shadow = new AssetAccount(targetAsset.name, sub.amount, targetAsset.type);
-        shadow.currencySymbol = targetAsset.currencySymbol;
+        shadow.currencySymbol = AssetSubItemManager.effectiveCurrency(sub, targetAsset);
         revertTransferTargetBalanceCore(shadow, tx);
         sub.amount = shadow.amount;
         sub.updatedAt = System.currentTimeMillis();
@@ -1115,10 +1115,15 @@ public class FinanceViewModel extends AndroidViewModel {
             if (from == null || to == null) return;
 
             double actualDeduct = amount - discount;
-            String fromSym = (from.currencySymbol != null && !from.currencySymbol.isEmpty())
-                    ? from.currencySymbol : "¥";
-            String toSym = (to.currencySymbol != null && !to.currencySymbol.isEmpty())
-                    ? to.currencySymbol : "¥";
+            // 端点币种：子项用自身币种，无子项资产项用资产项币种
+            String fromSym = fromSub != null
+                    ? AssetSubItemManager.effectiveCurrency(fromSub, from)
+                    : (from.currencySymbol != null && !from.currencySymbol.isEmpty()
+                            ? from.currencySymbol : "¥");
+            String toSym = toSub != null
+                    ? AssetSubItemManager.effectiveCurrency(toSub, to)
+                    : (to.currencySymbol != null && !to.currencySymbol.isEmpty()
+                            ? to.currencySymbol : "¥");
             boolean crossCurrency = !com.example.budgetapp.util.ExchangeRateManager
                     .isSameCurrency(fromSym, toSym);
             double converted = crossCurrency

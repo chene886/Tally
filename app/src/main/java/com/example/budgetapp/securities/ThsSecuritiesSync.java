@@ -847,17 +847,25 @@ public final class ThsSecuritiesSync {
                 AssetSubItem item = new AssetSubItem(assetId, name, mv,
                         encodePositionNote(pos), order++, AssetSubItem.SOURCE_THS);
                 item.sourceKey = pos.code != null ? pos.code : name;
+                item.currencySymbol = "¥"; // A股持仓人民币
                 db.assetSubItemDao().insert(item);
             }
+            // 手动子项按换算到人民币计入，避免多币种时闲置资金算错
             double manualSum = 0.0;
+            AssetAccount parentAcc = db.assetAccountDao().getAssetByIdSync(assetId);
             for (AssetSubItem existing : db.assetSubItemDao().getByAssetSync(assetId)) {
-                if (existing.source == AssetSubItem.SOURCE_MANUAL) manualSum += existing.amount;
+                if (existing.source == AssetSubItem.SOURCE_MANUAL) {
+                    String from = AssetSubItemManager.effectiveCurrency(existing, parentAcc);
+                    manualSum += com.example.budgetapp.util.ExchangeRateManager
+                            .convertAmountSync(AppDatabase.getAppContext(), existing.amount, from, "¥");
+                }
             }
             double cash = account.totalAsset - positionsSum - manualSum;
             if (Math.abs(cash) > 0.005 || account.cash != null) {
                 AssetSubItem cashItem = new AssetSubItem(assetId, "闲置资金", cash, "",
                         order, AssetSubItem.SOURCE_THS);
                 cashItem.sourceKey = "CASH";
+                cashItem.currencySymbol = "¥";
                 db.assetSubItemDao().insert(cashItem);
             }
             AssetSubItemManager.recomputeParent(db, assetId);

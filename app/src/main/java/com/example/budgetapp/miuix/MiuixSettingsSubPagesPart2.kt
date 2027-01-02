@@ -488,6 +488,13 @@ internal fun MiuixCurrencySettingsScreen(onBack: () -> Unit) {
                                                     .putString("default_currency_code", item.code)
                                                     .putString("default_currency_symbol", item.symbol)
                                                     .apply()
+                                                // 默认货币变更：有子项的父项按新默认货币重算汇总
+                                                Thread {
+                                                    com.example.budgetapp.database.AssetSubItemManager
+                                                        .recomputeAllParents(
+                                                            com.example.budgetapp.database.AppDatabase.getDatabase(context)
+                                                        )
+                                                }.start()
                                                 Toast.makeText(context, "默认货币已设置为: ${item.name}", Toast.LENGTH_SHORT).show()
                                                 showPicker = false
                                             }

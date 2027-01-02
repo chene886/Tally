@@ -180,6 +180,9 @@ public class CurrencySettingsActivity extends AppCompatActivity {
                         .putString("default_currency_symbol", item.symbol)
                         .apply();
 
+                new Thread(() -> com.example.budgetapp.database.AssetSubItemManager
+                        .recomputeAllParents(
+                                com.example.budgetapp.database.AppDatabase.getDatabase(this))).start();
                 updateCurrentCurrencyText();
                 Toast.makeText(this, "默认货币已设置为: " + item.name, Toast.LENGTH_SHORT).show();
                 dialog.dismiss();

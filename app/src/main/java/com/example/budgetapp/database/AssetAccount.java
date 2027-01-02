@@ -1,5 +1,6 @@
 package com.example.budgetapp.database;
 
+import androidx.room.ColumnInfo;
 import androidx.room.Entity;
 import androidx.room.PrimaryKey;
 import org.json.JSONArray;
@@ -30,6 +31,9 @@ public class AssetAccount {
     public String customColorHex = "";
     public String svgIcon = "";
     public String assetCategory = "";
+    /** 资产项手动排序（分类 tab 拖动排序，全部 tab 分组内一致）。 */
+    @ColumnInfo(defaultValue = "0")
+    public int sortOrder = 0;
     // ==========================================
 
     // === 新增理财专属字段 ===

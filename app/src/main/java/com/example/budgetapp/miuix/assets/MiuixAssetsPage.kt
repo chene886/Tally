@@ -77,6 +77,7 @@ import com.example.budgetapp.miuix.CardSourceBounds
 import com.example.budgetapp.miuix.LocalMiuixGlassRefreshTick
 import com.example.budgetapp.miuix.MIUIX_MODULE_TITLE_SIZE_SP
 import com.example.budgetapp.miuix.MIUIX_MODULE_TITLE_WEIGHT
+import com.example.budgetapp.miuix.AssetSortOrderDialog
 import com.example.budgetapp.miuix.MiuixAssetEditorActivity
 import com.example.budgetapp.miuix.MiuixAssetTransferActivity
 import com.example.budgetapp.miuix.MiuixBigItemEditorActivity
@@ -378,7 +379,7 @@ class MiuixAssetsPage(
                         acc.type == currentType
                 }
             }
-            if (currentType == 0) list.sortedBy { it.type } else list
+            list.sortedWith(compareBy({ it.sortOrder }, { it.id }))
         }
 
         // 「全部」标签下按资产分类聚合：分类标题显示该分类总资产，下方列出组内资产。
@@ -521,6 +522,37 @@ class MiuixAssetsPage(
                                 }
                             )
                             Spacer(modifier = Modifier.height(6.dp))
+                        }
+                        // 选中具体分类时可拖动排序该分类下资产项（全部 tab 分组内同序）
+                        var showAssetSortDialog by remember { mutableStateOf(false) }
+                        if (currentType == 0 && categoryFilterEnabled &&
+                            selectedCategoryFilter != "全部" && filteredAccounts.size > 1
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                Text(
+                                    text = "调整顺序",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MiuixTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            HapticUtils.tap(hostView)
+                                            showAssetSortDialog = true
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        if (showAssetSortDialog) {
+                            AssetSortOrderDialog(
+                                categoryName = selectedCategoryFilter,
+                                accounts = filteredAccounts,
+                                onDismiss = { showAssetSortDialog = false }
+                            )
                         }
 
                         if (filteredAccounts.isEmpty()) {
@@ -974,8 +1006,8 @@ class MiuixAssetsPage(
         }
         val sortedSubItems = remember(subItems, sortMode) {
             when (sortMode) {
-                "amount_desc" -> subItems.sortedByDescending { it.amount }
-                "amount_asc" -> subItems.sortedBy { it.amount }
+                "amount_desc" -> subItems.sortedByDescending { AssetSubItemManager.convertedToDefault(it, item) }
+                "amount_asc" -> subItems.sortedBy { AssetSubItemManager.convertedToDefault(it, item) }
                 "name" -> subItems.sortedBy { it.name.orEmpty() }
                 else -> subItems.sortedWith(compareBy({ !it.pinned }, { it.sortOrder }, { it.id }))
             }
@@ -1008,7 +1040,7 @@ class MiuixAssetsPage(
         masked: Boolean,
     ) {
         val colors = MiuixTheme.colorScheme
-        val pct = if (item.amount != 0.0) sub.amount / item.amount * 100 else null
+        val pct = if (item.amount != 0.0) com.example.budgetapp.database.AssetSubItemManager.convertedToDefault(sub, item) / item.amount * 100 else null
         // 同花顺持仓 note 编码：THS1|代码|股数|现价|今日盈亏|今日涨跌幅|持仓盈亏
         val thsParts = if (sub.source == AssetSubItem.SOURCE_THS &&
             sub.note.orEmpty().startsWith("THS1|")
@@ -1105,7 +1137,7 @@ class MiuixAssetsPage(
                         text = if (masked) {
                             PrivacyMaskManager.MASK_TEXT
                         } else {
-                            String.format(Locale.CHINA, "¥%,.2f", sub.amount)
+                            String.format(Locale.CHINA, "%s%,.2f", com.example.budgetapp.database.AssetSubItemManager.effectiveCurrency(sub, item), sub.amount)
                         },
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1911,6 +1943,15 @@ class MiuixAssetsPage(
     private fun currencySymbolOf(acc: AssetAccount): String =
         if (!acc.currencySymbol.isNullOrEmpty()) acc.currencySymbol else "¥"
 
+    /** 资产带符号金额换算到默认货币（分类币种不一致时分类总额/占比口径）。 */
+    private fun signedValueInDefault(acc: AssetAccount): Double {
+        val defaultSym = prefs.getString("default_currency_symbol", "¥") ?: "¥"
+        val sym = currencySymbolOf(acc)
+        val v = signedAssetValue(acc)
+        return if (ExchangeRateManager.isSameCurrency(sym, defaultSym)) v
+        else ExchangeRateManager.convertAmountSync(activity, v, sym, defaultSym)
+    }
+
     /**
      * 分类总额 + 占总资产比例。分母与顶部汇总口径一致：全部计入总资产
      * （isIncludedInTotal）的资产按币种带符号求和；分子为该分类计入总资产
@@ -1945,6 +1986,26 @@ class MiuixAssetsPage(
             val pct = (includedTotals[symbol] ?: 0.0) / denom * 100
             return String.format(Locale.CHINA, " · %.1f%%", pct)
         }
+        // 分类内币种不一致：分类金额币种改为默认货币，各资产项换算后汇总；
+        // 占比分子分母同为默认货币换算口径。币种一致时保持原币种（下方逻辑）。
+        if (totals.size > 1) {
+            val defaultSym = prefs.getString("default_currency_symbol", "¥") ?: "¥"
+            var totalDefault = 0.0
+            var includedDefault = 0.0
+            for (acc in accounts) {
+                val v = signedValueInDefault(acc)
+                totalDefault += v
+                if (acc.isIncludedInTotal) includedDefault += v
+            }
+            var grandDefault = 0.0
+            for (acc in allAccounts) {
+                if (acc.isIncludedInTotal) grandDefault += signedValueInDefault(acc)
+            }
+            val share = if (grandDefault != 0.0) {
+                String.format(Locale.CHINA, " · %.1f%%", includedDefault / grandDefault * 100)
+            } else ""
+            return defaultSym + String.format(Locale.CHINA, "%.2f", totalDefault) + share
+        }
         if (totals.size == 1 && !isCurrencyEnabled) {
             val (symbol, value) = totals.entries.first()
             return String.format(Locale.CHINA, "%.2f", value) + shareSuffix(symbol)
@@ -1960,14 +2021,23 @@ class MiuixAssetsPage(
      * 分类同币种总额为 0 时不显示。
      */
     private fun itemShareText(item: AssetAccount, categoryAccounts: List<AssetAccount>): String? {
-        val symbol = currencySymbolOf(item)
-        var denom = 0.0
-        for (acc in categoryAccounts) {
-            if (currencySymbolOf(acc) == symbol) denom += signedAssetValue(acc)
+        val symbols = categoryAccounts.map { currencySymbolOf(it) }.toSet()
+        // 分类币种不一致：占比按默认货币换算口径；一致时保持同币种原口径
+        return if (symbols.size > 1) {
+            val denom = categoryAccounts.sumOf { signedValueInDefault(it) }
+            if (denom == 0.0) null
+            else String.format(
+                Locale.CHINA, "占分类 %.1f%%", signedValueInDefault(item) / denom * 100
+            )
+        } else {
+            val symbol = currencySymbolOf(item)
+            var denom = 0.0
+            for (acc in categoryAccounts) {
+                if (currencySymbolOf(acc) == symbol) denom += signedAssetValue(acc)
+            }
+            if (denom == 0.0) null
+            else String.format(Locale.CHINA, "占分类 %.1f%%", signedAssetValue(item) / denom * 100)
         }
-        if (denom == 0.0) return null
-        val pct = signedAssetValue(item) / denom * 100
-        return String.format(Locale.CHINA, "占分类 %.1f%%", pct)
     }
 
     /**

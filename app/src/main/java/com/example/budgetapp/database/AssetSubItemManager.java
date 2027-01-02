@@ -1,11 +1,18 @@
 package com.example.budgetapp.database;
 
+import android.content.Context;
+
+import com.example.budgetapp.util.ExchangeRateManager;
+
 import java.util.List;
 
 /**
  * 资产子项金额口径：
- * - 资产项有子项时，资产项金额 = 子项金额之和，子项增删改/同步后自动重算父项，
+ * - 每个子项有独立币种；资产项有子项时，资产项币种切换为设置里的默认货币，
+ *   资产项金额 = 各子项按汇率换算到默认货币后之和，子项增删改/同步后自动重算，
  *   分类总额、总资产与占比随父项金额自动跟随。
+ * - 汇率优先实时缓存，无缓存用内置参考汇率（ExchangeRateManager 既有降级），
+ *   不静默 1:1；子项币种为空（旧数据）按父项原币种计。
  * - 无子项时沿用资产项手动金额；删光子项后保留最后汇总金额作为手动金额。
  * 调用方需在后台线程执行（Room 同步查询）。
  */
@@ -14,17 +21,55 @@ public final class AssetSubItemManager {
     private AssetSubItemManager() {
     }
 
-    /** 有子项则把父资产金额重算为子项之和；无子项不改动。返回是否有子项。 */
+    /** 设置里选择的默认货币符号。 */
+    public static String defaultCurrencySymbol() {
+        Context ctx = AppDatabase.getAppContext();
+        if (ctx == null) return "¥";
+        String s = ctx.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+                .getString("default_currency_symbol", "¥");
+        return s == null || s.isEmpty() ? "¥" : s;
+    }
+
+    /** 子项有效币种：自身币种优先，空则继承父项币种，再空为默认货币。 */
+    public static String effectiveCurrency(AssetSubItem sub, AssetAccount parent) {
+        if (sub != null && sub.currencySymbol != null && !sub.currencySymbol.trim().isEmpty()) {
+            return sub.currencySymbol.trim();
+        }
+        if (parent != null && parent.currencySymbol != null && !parent.currencySymbol.trim().isEmpty()) {
+            return parent.currencySymbol.trim();
+        }
+        return defaultCurrencySymbol();
+    }
+
+    /** 子项金额换算到默认货币（父项汇总口径）。 */
+    public static double convertedToDefault(AssetSubItem sub, AssetAccount parent) {
+        String from = effectiveCurrency(sub, parent);
+        String to = defaultCurrencySymbol();
+        if (ExchangeRateManager.isSameCurrency(from, to)) return sub.amount;
+        return ExchangeRateManager.convertAmountSync(AppDatabase.getAppContext(), sub.amount, from, to);
+    }
+
+    /** 有子项则父项币种切默认货币、金额重算为子项换算之和；无子项不改动。 */
     public static boolean recomputeParent(AppDatabase db, int assetId) {
         if (assetId == 0) return false;
-        int count = db.assetSubItemDao().countByAsset(assetId);
-        if (count == 0) return false;
+        List<AssetSubItem> subs = db.assetSubItemDao().getByAssetSync(assetId);
+        if (subs.isEmpty()) return false;
         AssetAccount parent = db.assetAccountDao().getAssetByIdSync(assetId);
         if (parent == null) return true;
-        parent.amount = db.assetSubItemDao().sumByAsset(assetId);
+        double sum = 0.0;
+        for (AssetSubItem sub : subs) sum += convertedToDefault(sub, parent);
+        parent.amount = Math.round(sum * 100.0) / 100.0;
+        parent.currencySymbol = defaultCurrencySymbol();
         parent.updateTime = System.currentTimeMillis();
         db.assetAccountDao().update(parent);
         return true;
+    }
+
+    /** 默认货币变更后重算全部有子项的父项（设置页切换默认货币时调用，后台线程）。 */
+    public static void recomputeAllParents(AppDatabase db) {
+        java.util.Set<Integer> ids = new java.util.HashSet<>();
+        for (AssetSubItem sub : db.assetSubItemDao().getAllSync()) ids.add(sub.assetId);
+        for (int id : ids) recomputeParent(db, id);
     }
 
     public static void addManual(AppDatabase db, int assetId, String name, double amount, String note) {
@@ -33,6 +78,12 @@ public final class AssetSubItemManager {
 
     public static void addManual(AppDatabase db, int assetId, String name, double amount, String note,
                                  int colorType, String customColorHex, String svgIcon) {
+        addManual(db, assetId, name, amount, note, colorType, customColorHex, svgIcon, "");
+    }
+
+    public static void addManual(AppDatabase db, int assetId, String name, double amount, String note,
+                                 int colorType, String customColorHex, String svgIcon,
+                                 String currencySymbol) {
         List<AssetSubItem> existing = db.assetSubItemDao().getByAssetSync(assetId);
         int order = existing.isEmpty() ? 0 : existing.get(existing.size() - 1).sortOrder + 1;
         AssetSubItem item = new AssetSubItem(
@@ -40,6 +91,7 @@ public final class AssetSubItemManager {
         item.colorType = colorType;
         item.customColorHex = customColorHex != null ? customColorHex : "";
         item.svgIcon = svgIcon != null ? svgIcon : "";
+        item.currencySymbol = currencySymbol != null ? currencySymbol : "";
         db.assetSubItemDao().insert(item);
         recomputeParent(db, assetId);
     }
@@ -91,6 +143,7 @@ public final class AssetSubItemManager {
             unalloc.sortOrder = maxSort + 1;
             unalloc.source = AssetSubItem.SOURCE_MANUAL;
             unalloc.sourceKey = "UNALLOCATED";
+            unalloc.currencySymbol = defaultCurrencySymbol();
             unalloc.createdAt = now;
             unalloc.updatedAt = now;
             db.assetSubItemDao().insert(unalloc);

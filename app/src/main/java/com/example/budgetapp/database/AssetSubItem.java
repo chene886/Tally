@@ -35,6 +35,9 @@ public class AssetSubItem {
     public int colorType = 0;
     public String customColorHex = "";
     public String svgIcon = "";
+    /** 子项独立币种符号（如 ¥/$/HK$）；空表示继承父资产项币种（旧数据）。 */
+    @ColumnInfo(defaultValue = "''")
+    public String currencySymbol = "";
     public long createdAt;
     public long updatedAt;
 

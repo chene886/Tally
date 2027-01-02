@@ -1130,7 +1130,10 @@ private fun MiuixAssetEditorForm(
                                 amount
                             }
                             accountToSave.type = currentType
-                            accountToSave.currencySymbol = selectedCurrencySymbol
+                            // 有子项时父项币种为默认货币（金额为子项换算汇总）
+                            accountToSave.currencySymbol = if (subItemCount > 0) {
+                                prefs.getString("default_currency_symbol", "¥") ?: "¥"
+                            } else selectedCurrencySymbol
                             accountToSave.updateTime = System.currentTimeMillis()
                             accountToSave.isIncludedInTotal = isIncludedInTotal
                             accountToSave.svgIcon = svgIcon

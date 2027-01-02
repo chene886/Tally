@@ -135,6 +135,9 @@ fun AssetSubItemsSection(
     var subCustomHex by remember { mutableStateOf("#3482FF") }
     var subCustomColor by remember { mutableStateOf(Color(0xFF3482FF)) }
     var subSvg by remember { mutableStateOf("") }
+    var subCurrencyIndex by remember { mutableIntStateOf(0) }
+    val currencyDisplays = remember { com.example.budgetapp.util.CurrencyUtils.CURRENCY_DISPLAY.toList() }
+    val currencySymbols = remember { com.example.budgetapp.util.CurrencyUtils.CURRENCY_SYMBOLS.toList() }
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     fun reloadSubItems() {
         val id = assetId
@@ -144,7 +147,7 @@ fun AssetSubItemsSection(
                 .sortedWith(compareBy({ !it.pinned }, { it.sortOrder }, { it.id }))
             mainHandler.post {
                 subItems = list
-                onSubItemsChanged(list.size, list.sumOf { it.amount })
+                onSubItemsChanged(list.size, list.sumOf { AssetSubItemManager.convertedToDefault(it, null) })
             }
         }.start()
     }
@@ -169,6 +172,10 @@ fun AssetSubItemsSection(
         subCustomHex = if (hex.isEmpty()) "#3482FF" else if (hex.startsWith("#")) hex else "#$hex"
         subCustomColor = try { Color(AndroidColor.parseColor(subCustomHex)) } catch (_: Exception) { Color(0xFF3482FF) }
         subSvg = sub?.svgIcon.orEmpty()
+        subCurrencyIndex = currencySymbols.indexOf(
+            sub?.currencySymbol?.takeIf { it.isNotEmpty() }
+                ?: AssetSubItemManager.defaultCurrencySymbol()
+        ).coerceAtLeast(0)
         showSubForm = true
     }
     LaunchedEffect(assetId) { reloadSubItems() }
@@ -191,7 +198,7 @@ fun AssetSubItemsSection(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = if (subItems.isEmpty()) "暂无子项" else "共 ${subItems.size} 个子项 · 合计 ${String.format(Locale.US, "%.2f", subItems.sumOf { it.amount })}",
+                                        text = if (subItems.isEmpty()) "暂无子项" else "共 ${subItems.size} 个子项 · 合计 ${AssetSubItemManager.defaultCurrencySymbol()}${String.format(Locale.US, "%.2f", subItems.sumOf { AssetSubItemManager.convertedToDefault(it, null) })}",
                                         fontSize = 13.sp,
                                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                     )
@@ -274,7 +281,8 @@ fun AssetSubItemsSection(
                                                 fontSize = 15.sp, maxLines = 1
                                             )
                                             Text(
-                                                text = String.format(Locale.US, "%.2f", sub.amount) +
+                                                text = AssetSubItemManager.effectiveCurrency(sub, null) +
+                                                    String.format(Locale.US, "%.2f", sub.amount) +
                                                     if (sub.source == AssetSubItem.SOURCE_THS) " · 同花顺同步" else "",
                                                 fontSize = 12.sp,
                                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
@@ -417,6 +425,12 @@ fun AssetSubItemsSection(
                     modifier = Modifier.fillMaxWidth()
                 )
                 SuperDropdown(
+                    title = "币种",
+                    items = currencyDisplays,
+                    selectedIndex = subCurrencyIndex,
+                    onSelectedIndexChange = { subCurrencyIndex = it }
+                )
+                SuperDropdown(
                     title = "卡片颜色",
                     items = colorOptions,
                     selectedIndex = subColorIndex,
@@ -486,7 +500,8 @@ fun AssetSubItemsSection(
                                 if (editingSubId == 0) {
                                     AssetSubItemManager.addManual(
                                         db, targetAssetId, nm, amt, subNote.trim(),
-                                        subColorIndex, if (subColorIndex == 3) subCustomHex else "", normalizedSvg
+                                        subColorIndex, if (subColorIndex == 3) subCustomHex else "", normalizedSvg,
+                                        currencySymbols.getOrElse(subCurrencyIndex) { "¥" }
                                     )
                                 } else {
                                     subItems.firstOrNull { it.id == editingSubId }?.let { itm ->
@@ -496,6 +511,7 @@ fun AssetSubItemsSection(
                                         itm.colorType = subColorIndex
                                         itm.customColorHex = if (subColorIndex == 3) subCustomHex else ""
                                         itm.svgIcon = normalizedSvg
+                                        itm.currencySymbol = currencySymbols.getOrElse(subCurrencyIndex) { "¥" }
                                         AssetSubItemManager.updateManual(db, itm)
                                     }
                                 }
