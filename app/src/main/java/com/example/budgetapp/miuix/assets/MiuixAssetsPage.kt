@@ -998,13 +998,6 @@ class MiuixAssetsPage(
                     Spacer(modifier = Modifier.height(10.dp))
                 }
             }
-            if (isSecurities) {
-                Text(
-                    text = "持仓子项由同花顺同步自动维护，不可手动修改",
-                    fontSize = 12.sp,
-                    color = colors.onSurfaceVariantSummary
-                )
-            }
         }
     }
 

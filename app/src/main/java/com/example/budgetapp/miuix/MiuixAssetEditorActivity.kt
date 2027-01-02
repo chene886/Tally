@@ -607,13 +607,6 @@ private fun MiuixAssetEditorForm(
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            if (subItemCount > 0) {
-                                Text(
-                                    text = "已有 $subItemCount 个子项，金额由子项自动汇总，此处修改不会生效；请在下方「子项」区增删改。",
-                                    fontSize = 12.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                )
-                            }
                         } else {
                             TextField(
                                 value = totalInstallmentsText,

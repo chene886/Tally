@@ -101,15 +101,19 @@ fun AssetSubItemsSection(
     val subRowHeightPx = with(density) { 60.dp.toPx() }
     LaunchedEffect(draggingSubId) {
         if (draggingSubId == 0) return@LaunchedEffect
-        val edgePx = with(density) { 72.dp.toPx() }
+        val edgePx = with(density) { 96.dp.toPx() }
         while (true) {
             delay(16)
             val idx = subItems.indexOfFirst { it.id == draggingSubId }
             if (idx < 0) break
+            // 被拖项中心在列表窗口内的位置；贴近上下边缘时自动滚动带出未展示子项，
+            // 越贴边滚得越快。subListHeightPx 必须是窗口高（见下方 onSizeChanged 位置）。
             val viewportCenter = idx * subRowHeightPx + dragOffsetY + subRowHeightPx / 2 - subListScroll.value
             val delta = when {
-                subListHeightPx > 0 && viewportCenter > subListHeightPx - edgePx -> 14f
-                viewportCenter < edgePx -> -14f
+                subListHeightPx > 0 && viewportCenter > subListHeightPx - edgePx ->
+                    8f + 22f * ((viewportCenter - (subListHeightPx - edgePx)) / edgePx).coerceIn(0f, 1f)
+                viewportCenter < edgePx ->
+                    -(8f + 22f * ((edgePx - viewportCenter) / edgePx).coerceIn(0f, 1f))
                 else -> 0f
             }
             if (delta != 0f) {
@@ -217,8 +221,10 @@ fun AssetSubItemsSection(
                                 Column(
                                     modifier = Modifier.fillMaxWidth()
                                         .heightIn(max = 360.dp)
-                                        .verticalScroll(subListScroll, enabled = draggingSubId == 0)
+                                        // 必须在 verticalScroll 之前量：之后量到的是内容总高，
+                                        // 底部自动滚动的触发条件永远达不到。
                                         .onSizeChanged { subListHeightPx = it.height.toFloat() }
+                                        .verticalScroll(subListScroll, enabled = draggingSubId == 0)
                                 ) {
                                 subItems.forEachIndexed { subIndex, sub ->
                                     val isDragging = draggingSubId == sub.id
@@ -240,7 +246,8 @@ fun AssetSubItemsSection(
                                             .zIndex(if (isDragging) 1f else 0f)
                                             .graphicsLayer {
                                                 translationY = previewShiftY
-                                                shadowElevation = if (isDragging) 8f else 0f
+                                                // 不加阴影：拖动态只靠背景色区分，四角无灰色阴影
+                                                shadowElevation = 0f
                                             }
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(
