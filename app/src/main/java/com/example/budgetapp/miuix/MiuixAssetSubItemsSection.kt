@@ -93,6 +93,7 @@ fun AssetSubItemsSection(
     var subEditMode by remember(assetId) { mutableStateOf(false) }
     var draggingSubId by remember { mutableIntStateOf(0) }
     var dragOffsetY by remember { mutableStateOf(0f) }
+    var dragStartIndex by remember { mutableIntStateOf(-1) }
     // 编辑模式子项列表限高容器：内部滚动，拖到上下边缘自动滚动
     val subListScroll = rememberScrollState()
     var subListHeightPx by remember { mutableStateOf(0f) }
@@ -114,21 +115,8 @@ fun AssetSubItemsSection(
             if (delta != 0f) {
                 val consumed = subListScroll.scrollBy(delta)
                 if (consumed != 0f) {
-                    // 容器滚动时被拖项跟随手指，并继续挤开让位
+                    // 容器滚动时被拖项跟随手指；只做让位预览，不改顺序，松手才落位
                     dragOffsetY += consumed
-                    val steps = kotlin.math.round(dragOffsetY / subRowHeightPx).toInt()
-                    if (steps != 0) {
-                        val cur = subItems.indexOfFirst { it.id == draggingSubId }
-                        val target = (cur + steps).coerceIn(0, subItems.lastIndex)
-                        if (target != cur && cur >= 0) {
-                            val moved = subItems.toMutableList()
-                            val itm = moved.removeAt(cur)
-                            moved.add(target, itm)
-                            subItems = moved
-                            dragOffsetY -= (target - cur) * subRowHeightPx
-                            HapticUtils.tick(hostView)
-                        }
-                    }
                 }
             }
         }
@@ -232,15 +220,26 @@ fun AssetSubItemsSection(
                                         .verticalScroll(subListScroll, enabled = draggingSubId == 0)
                                         .onSizeChanged { subListHeightPx = it.height.toFloat() }
                                 ) {
-                                subItems.forEach { sub ->
+                                subItems.forEachIndexed { subIndex, sub ->
                                     val isDragging = draggingSubId == sub.id
+                                    // 让位预览：被拖项持续跟随手指，途经项平移让开，顺序松手才提交
+                                    val dragTargetIndex = if (draggingSubId != 0 && dragStartIndex >= 0) {
+                                        (dragStartIndex + kotlin.math.round(dragOffsetY / subRowHeightPx).toInt())
+                                            .coerceIn(0, subItems.lastIndex)
+                                    } else -1
+                                    val previewShiftY = when {
+                                        isDragging -> dragOffsetY
+                                        dragTargetIndex > dragStartIndex && subIndex in (dragStartIndex + 1)..dragTargetIndex -> -subRowHeightPx
+                                        dragTargetIndex in 0 until dragStartIndex && subIndex in dragTargetIndex until dragStartIndex -> subRowHeightPx
+                                        else -> 0f
+                                    }
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(60.dp)
                                             .zIndex(if (isDragging) 1f else 0f)
                                             .graphicsLayer {
-                                                translationY = if (isDragging) dragOffsetY else 0f
+                                                translationY = previewShiftY
                                                 shadowElevation = if (isDragging) 8f else 0f
                                             }
                                             .clip(RoundedCornerShape(12.dp))
@@ -311,8 +310,10 @@ fun AssetSubItemsSection(
                                                             down.consume()
                                                             hostView.parent?.requestDisallowInterceptTouchEvent(true)
                                                             draggingSubId = sub.id
+                                                            dragStartIndex = subItems.indexOfFirst { it.id == sub.id }
                                                             onDraggingChanged(true)
                                                             dragOffsetY = 0f
+                                                            var released = false
                                                             try {
                                                                 var up = false
                                                                 while (!up) {
@@ -324,29 +325,31 @@ fun AssetSubItemsSection(
                                                                     change.consume()
                                                                     if (!change.pressed) {
                                                                         up = true
+                                                                        released = true
                                                                     } else if (dragAmount != 0f) {
+                                                                        // 只跟随手指+让位预览，中途不落位、不结束拖动态
                                                                         dragOffsetY += dragAmount
-                                                                        val steps = kotlin.math.round(dragOffsetY / rowHeightPx).toInt()
-                                                                        if (steps != 0) {
-                                                                            val cur = subItems.indexOfFirst { it.id == sub.id }
-                                                                            val target = (cur + steps).coerceIn(0, subItems.lastIndex)
-                                                                            if (target != cur && cur >= 0) {
-                                                                                val moved = subItems.toMutableList()
-                                                                                val itm = moved.removeAt(cur)
-                                                                                moved.add(target, itm)
-                                                                                subItems = moved
-                                                                                dragOffsetY -= (target - cur) * rowHeightPx
-                                                                                HapticUtils.tick(hostView)
-                                                                            }
-                                                                        }
                                                                     }
                                                                 }
                                                             } finally {
+                                                                // 松手才真正落位提交顺序；取消则回原位不改顺序
+                                                                if (released && dragStartIndex >= 0) {
+                                                                    val target = (dragStartIndex +
+                                                                        kotlin.math.round(dragOffsetY / rowHeightPx).toInt())
+                                                                        .coerceIn(0, subItems.lastIndex)
+                                                                    if (target != dragStartIndex) {
+                                                                        val moved = subItems.toMutableList()
+                                                                        val itm = moved.removeAt(dragStartIndex)
+                                                                        moved.add(target, itm)
+                                                                        subItems = moved
+                                                                        persistSubOrder()
+                                                                    }
+                                                                }
                                                                 hostView.parent?.requestDisallowInterceptTouchEvent(false)
                                                                 draggingSubId = 0
+                                                                dragStartIndex = -1
                                                                 onDraggingChanged(false)
                                                                 dragOffsetY = 0f
-                                                                persistSubOrder()
                                                             }
                                                         }
                                                     }
