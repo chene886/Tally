@@ -77,7 +77,7 @@ private fun sanitizeSubDecimal(input: String): String {
 
 /**
  * 资产项编辑页「子项」区：添加/编辑/删除子项，编辑模式拖动手柄排序+固顶+移到最前，
- * 规则排序（金额/名称）保留。独立文件降低大文件编译内存。
+ * 无规则排序入口。独立文件降低大文件编译内存。
  */
 @Composable
 fun AssetSubItemsSection(
@@ -193,7 +193,7 @@ fun AssetSubItemsSection(
                                 )
                             } else {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -214,52 +214,12 @@ fun AssetSubItemsSection(
                                                     HapticUtils.tap(hostView)
                                                     subEditMode = !subEditMode
                                                 }
-                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                .padding(start = 8.dp, end = 0.dp, top = 4.dp, bottom = 4.dp)
                                         )
                                     }
                                 }
-                                if (subEditMode && subItems.size > 1) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("规则排序", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            listOf("金额↓" to "amount_desc", "金额↑" to "amount_asc", "名称" to "name").forEach { (label, mode) ->
-                                                Text(
-                                                    text = label, fontSize = 13.sp,
-                                                    color = MiuixTheme.colorScheme.primary,
-                                                    modifier = Modifier.clickable {
-                                                        val sorted = when (mode) {
-                                                            "amount_desc" -> subItems.sortedByDescending { it.amount }
-                                                            "amount_asc" -> subItems.sortedBy { it.amount }
-                                                            else -> subItems.sortedBy { it.name.orEmpty() }
-                                                        }
-                                                        // 固顶组保持在前
-                                                        subItems = sorted.sortedBy { !it.pinned }
-                                                        persistSubOrder()
-                                                    }.padding(vertical = 2.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
-                                        horizontalArrangement = Arrangement.End
-                                    ) {
-                                        listOf("固顶", "移到最前", "拖动").forEach { label ->
-                                            Box(
-                                                modifier = Modifier.width(44.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(label, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                                            }
-                                        }
-                                    }
-                                }
                                 Box(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                                    modifier = Modifier.fillMaxWidth()
                                         .height(0.5.dp)
                                         .background(MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.25f))
                                 )
@@ -295,7 +255,7 @@ fun AssetSubItemsSection(
                                                     openSubForm(sub)
                                                 }
                                             }
-                                            .padding(horizontal = 8.dp),
+                                            .padding(start = 0.dp, end = 0.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
@@ -407,7 +367,7 @@ fun AssetSubItemsSection(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
                                         .clickable { openSubForm(null) }
-                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                        .padding(start = 0.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
                                 )
                             }
                         }

@@ -916,14 +916,24 @@ class MiuixAssetsPage(
         } else {
             "子项 · ${subItems.size} 项"
         }
+        // 展开按钮在最左边；文案与下方子项标题对齐（26dp = 面板16 + 行内10），
+        // 右侧同步时间与上方资产项金额右对齐（距卡片右边 16dp）。
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .clickable { onToggle() }
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(start = 6.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(modifier = Modifier.width(12.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    text = if (expanded) "▾" else "▸",
+                    fontSize = 14.sp,
+                    color = colors.primary
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = label,
                 fontSize = 13.sp,
@@ -934,16 +944,11 @@ class MiuixAssetsPage(
             if (isSecurities && syncTime > 0) {
                 Text(
                     text = "同步 " + java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
-                        .format(java.util.Date(syncTime)) + "  ",
+                        .format(java.util.Date(syncTime)),
                     fontSize = 12.sp,
                     color = colors.onSurfaceVariantSummary
                 )
             }
-            Text(
-                text = if (expanded) "▾" else "▸",
-                fontSize = 14.sp,
-                color = colors.primary
-            )
         }
     }
 
@@ -1070,7 +1075,8 @@ class MiuixAssetsPage(
                         Modifier
                     }
                 )
-                .padding(horizontal = 10.dp, vertical = 8.dp)
+                // 左 10 与展开行文案/子项标题对齐；右 0 使子项金额与资产项金额右对齐
+                .padding(start = 10.dp, end = 0.dp, top = 8.dp, bottom = 8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
