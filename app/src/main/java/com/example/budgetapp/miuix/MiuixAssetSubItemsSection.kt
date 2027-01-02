@@ -52,6 +52,7 @@ import androidx.compose.ui.zIndex
 import com.example.budgetapp.database.AppDatabase
 import com.example.budgetapp.database.AssetSubItem
 import com.example.budgetapp.database.AssetSubItemManager
+import com.example.budgetapp.util.AssetIconHelper
 import com.example.budgetapp.util.HapticUtils
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -392,7 +393,13 @@ fun AssetSubItemsSection(
             title = if (editingSubId == 0) "添加子项" else "编辑子项",
             onDismissRequest = { showSubForm = false }
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // 表单限高可滚动：键盘弹起时弹窗收缩，内容不溢出测量崩溃
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 TextField(
                     value = subName, onValueChange = { subName = it },
                     label = "子项名称", singleLine = true,
@@ -426,9 +433,12 @@ fun AssetSubItemsSection(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
+                // 必须给多行输入框定 min/maxLines（同资产项 SVG 框）：默认 maxLines=无限，
+                // 在弹窗不可滚动容器里点开键盘时高度测量无限约束会崩溃退回桌面。
                 TextField(
-                    value = subSvg, onValueChange = { subSvg = it },
+                    value = subSvg, onValueChange = { subSvg = it.take(200_000) },
                     label = "SVG 图标代码（可选）", singleLine = false,
+                    minLines = 3, maxLines = 5,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(
@@ -461,6 +471,14 @@ fun AssetSubItemsSection(
                                 Toast.makeText(context, "请输入子项名称和有效金额", Toast.LENGTH_SHORT).show()
                                 return@TextButton
                             }
+                            // 非法 SVG 不保存不崩溃，给提示（解析已在 helper 内捕获异常）
+                            val normalizedSvg = AssetIconHelper.normalizeSvg(subSvg)
+                            if (normalizedSvg.isNotEmpty() &&
+                                AssetIconHelper.createSvgDrawable(context, normalizedSvg) == null
+                            ) {
+                                Toast.makeText(context, "SVG 解析失败，请检查代码", Toast.LENGTH_SHORT).show()
+                                return@TextButton
+                            }
                             val targetAssetId = assetId
                             showSubForm = false
                             Thread {
@@ -468,7 +486,7 @@ fun AssetSubItemsSection(
                                 if (editingSubId == 0) {
                                     AssetSubItemManager.addManual(
                                         db, targetAssetId, nm, amt, subNote.trim(),
-                                        subColorIndex, if (subColorIndex == 3) subCustomHex else "", subSvg.trim()
+                                        subColorIndex, if (subColorIndex == 3) subCustomHex else "", normalizedSvg
                                     )
                                 } else {
                                     subItems.firstOrNull { it.id == editingSubId }?.let { itm ->
@@ -477,7 +495,7 @@ fun AssetSubItemsSection(
                                         itm.note = subNote.trim()
                                         itm.colorType = subColorIndex
                                         itm.customColorHex = if (subColorIndex == 3) subCustomHex else ""
-                                        itm.svgIcon = subSvg.trim()
+                                        itm.svgIcon = normalizedSvg
                                         AssetSubItemManager.updateManual(db, itm)
                                     }
                                 }
