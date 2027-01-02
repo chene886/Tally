@@ -246,8 +246,11 @@ fun AssetSubItemsSection(
                                             .zIndex(if (isDragging) 1f else 0f)
                                             .graphicsLayer {
                                                 translationY = previewShiftY
-                                                // 不加阴影：拖动态只靠背景色区分，四角无灰色阴影
-                                                shadowElevation = 0f
+                                                // 阴影跟随子项 12dp 圆角形状，保留拖动浮起感，
+                                                // 不再是矩形阴影露在圆角四角外
+                                                shape = RoundedCornerShape(12.dp)
+                                                clip = false
+                                                shadowElevation = if (isDragging) 8f else 0f
                                             }
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(
