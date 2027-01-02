@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -27,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -43,6 +47,7 @@ import com.example.budgetapp.database.AssetSubItem
 import com.example.budgetapp.database.AssetSubItemManager
 import com.example.budgetapp.util.HapticUtils
 import java.util.Locale
+import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.ColorPalette
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.extra.SuperDropdown
@@ -80,6 +85,46 @@ fun AssetSubItemsSection(
     var subEditMode by remember(assetId) { mutableStateOf(false) }
     var draggingSubId by remember { mutableIntStateOf(0) }
     var dragOffsetY by remember { mutableStateOf(0f) }
+    // 编辑模式子项列表限高容器：内部滚动，拖到上下边缘自动滚动
+    val subListScroll = rememberScrollState()
+    var subListHeightPx by remember { mutableStateOf(0f) }
+    val density = LocalDensity.current
+    val subRowHeightPx = with(density) { 60.dp.toPx() }
+    LaunchedEffect(draggingSubId) {
+        if (draggingSubId == 0) return@LaunchedEffect
+        val edgePx = with(density) { 72.dp.toPx() }
+        while (true) {
+            delay(16)
+            val idx = subItems.indexOfFirst { it.id == draggingSubId }
+            if (idx < 0) break
+            val viewportCenter = idx * subRowHeightPx + dragOffsetY + subRowHeightPx / 2 - subListScroll.value
+            val delta = when {
+                subListHeightPx > 0 && viewportCenter > subListHeightPx - edgePx -> 14f
+                viewportCenter < edgePx -> -14f
+                else -> 0f
+            }
+            if (delta != 0f) {
+                val consumed = subListScroll.scrollBy(delta)
+                if (consumed != 0f) {
+                    // 容器滚动时被拖项跟随手指，并继续挤开让位
+                    dragOffsetY += consumed
+                    val steps = kotlin.math.round(dragOffsetY / subRowHeightPx).toInt()
+                    if (steps != 0) {
+                        val cur = subItems.indexOfFirst { it.id == draggingSubId }
+                        val target = (cur + steps).coerceIn(0, subItems.lastIndex)
+                        if (target != cur && cur >= 0) {
+                            val moved = subItems.toMutableList()
+                            val itm = moved.removeAt(cur)
+                            moved.add(target, itm)
+                            subItems = moved
+                            dragOffsetY -= (target - cur) * subRowHeightPx
+                            HapticUtils.tick(hostView)
+                        }
+                    }
+                }
+            }
+        }
+    }
     var showSubForm by remember { mutableStateOf(false) }
     var editingSubId by remember { mutableIntStateOf(0) }
     var subName by remember { mutableStateOf("") }
@@ -198,7 +243,18 @@ fun AssetSubItemsSection(
                                         Text("固顶        移到最前        拖动", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                                     }
                                 }
-                                val rowHeightPx = with(LocalDensity.current) { 60.dp.toPx() }
+                                val rowHeightPx = subRowHeightPx
+                                Column(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .then(
+                                            if (subEditMode) {
+                                                Modifier.heightIn(max = 360.dp).verticalScroll(subListScroll)
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .onSizeChanged { subListHeightPx = it.height.toFloat() }
+                                ) {
                                 subItems.forEach { sub ->
                                     val isDragging = draggingSubId == sub.id
                                     Row(
@@ -315,6 +371,7 @@ fun AssetSubItemsSection(
                                             )
                                         }
                                     }
+                                }
                                 }
                                 Text(
                                     text = "+ 添加子项",
