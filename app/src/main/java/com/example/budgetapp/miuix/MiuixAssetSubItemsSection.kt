@@ -2,11 +2,13 @@ package com.example.budgetapp.miuix
 
 import android.graphics.Color as AndroidColor
 import android.widget.Toast
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +17,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -29,6 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -237,10 +243,17 @@ fun AssetSubItemsSection(
                                         }
                                     }
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
                                         horizontalArrangement = Arrangement.End
                                     ) {
-                                        Text("固顶        移到最前        拖动", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                        listOf("固顶", "移到最前", "拖动").forEach { label ->
+                                            Box(
+                                                modifier = Modifier.width(44.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(label, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                            }
+                                        }
                                     }
                                 }
                                 val rowHeightPx = subRowHeightPx
@@ -294,10 +307,8 @@ fun AssetSubItemsSection(
                                             )
                                         }
                                         if (subEditMode) {
-                                            Text(
-                                                text = "📌", fontSize = 16.sp,
-                                                color = if (sub.pinned) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                                modifier = Modifier.clickable {
+                                            Box(
+                                                modifier = Modifier.width(44.dp).height(44.dp).clickable {
                                                     sub.pinned = !sub.pinned
                                                     val rest = subItems.filter { it.id != sub.id }
                                                     val pinnedCount = rest.count { it.pinned }
@@ -305,20 +316,26 @@ fun AssetSubItemsSection(
                                                         add(if (sub.pinned) pinnedCount else pinnedCount, sub)
                                                     }
                                                     persistSubOrder()
-                                                }.padding(horizontal = 10.dp, vertical = 8.dp)
-                                            )
-                                            Text(
-                                                text = "⤒", fontSize = 18.sp,
-                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                                modifier = Modifier.clickable {
+                                                },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                SubSortIcon(
+                                                    kind = 0,
+                                                    color = if (sub.pinned) MiuixTheme.colorScheme.primary
+                                                    else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier.width(44.dp).height(44.dp).clickable {
                                                     subItems = listOf(sub) + subItems.filter { it.id != sub.id }
                                                     persistSubOrder()
-                                                }.padding(horizontal = 10.dp, vertical = 8.dp)
-                                            )
-                                            Text(
-                                                text = "≡", fontSize = 22.sp,
-                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                                modifier = Modifier
+                                                },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                SubSortIcon(kind = 1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                            }
+                                            Box(
+                                                modifier = Modifier.width(44.dp).height(44.dp)
                                                     .pointerInput(sub.id) {
                                                         // 按下手柄即独占手势：Initial 阶段消费事件，
                                                         // 外层 LazyColumn 滚动拿不到这次触摸；松手恢复。
@@ -367,8 +384,11 @@ fun AssetSubItemsSection(
                                                             }
                                                         }
                                                     }
-                                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                                            )
+                                                ,
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                SubSortIcon(kind = 2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                            }
                                         }
                                     }
                                 }
@@ -491,4 +511,38 @@ fun AssetSubItemsSection(
             }
         }
 
+}
+
+
+/** 子项排序按钮统一线条图标：0 固顶 / 1 移到最前 / 2 拖动，同尺寸同线宽圆角。 */
+@Composable
+private fun SubSortIcon(kind: Int, color: Color) {
+    Canvas(modifier = Modifier.size(20.dp)) {
+        val stroke = 1.8.dp.toPx()
+        val w = size.width
+        val h = size.height
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float) {
+            drawLine(color, Offset(w * x1, h * y1), Offset(w * x2, h * y2), stroke, StrokeCap.Round)
+        }
+        when (kind) {
+            0 -> { // 图钉
+                line(0.32f, 0.18f, 0.68f, 0.18f)
+                line(0.38f, 0.18f, 0.38f, 0.48f)
+                line(0.62f, 0.18f, 0.62f, 0.48f)
+                line(0.24f, 0.48f, 0.76f, 0.48f)
+                line(0.50f, 0.48f, 0.50f, 0.86f)
+            }
+            1 -> { // 箭头到顶线
+                line(0.20f, 0.16f, 0.80f, 0.16f)
+                line(0.50f, 0.86f, 0.50f, 0.34f)
+                line(0.32f, 0.52f, 0.50f, 0.32f)
+                line(0.68f, 0.52f, 0.50f, 0.32f)
+            }
+            else -> { // 拖动手柄三横线
+                line(0.24f, 0.30f, 0.76f, 0.30f)
+                line(0.24f, 0.50f, 0.76f, 0.50f)
+                line(0.24f, 0.70f, 0.76f, 0.70f)
+            }
+        }
+    }
 }
