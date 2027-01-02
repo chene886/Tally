@@ -558,18 +558,19 @@ public class BackupManager {
         // 调用方必须在后台线程（Room 禁止主线程访问）；整表替换写入同一事务，
         // 任一步失败整体回滚，不损坏现有数据。
         AppDatabase db = AppDatabase.getDatabase(context);
+        final BackupData restoreData = data;
         db.runInTransaction(() -> {
-            if (data.recurringRules != null) {
+            if (restoreData.recurringRules != null) {
                 db.recurringRuleDao().deleteAll();
-                for (com.example.budgetapp.database.RecurringRule rule : data.recurringRules) {
+                for (com.example.budgetapp.database.RecurringRule rule : restoreData.recurringRules) {
                     if (rule == null) continue;
                     rule.id = 0;
                     db.recurringRuleDao().insert(rule);
                 }
             }
-            if (data.bigItems != null) {
+            if (restoreData.bigItems != null) {
                 db.bigItemDao().deleteAll();
-                for (com.example.budgetapp.database.BigItem item : data.bigItems) {
+                for (com.example.budgetapp.database.BigItem item : restoreData.bigItems) {
                     if (item == null) continue;
                     item.id = 0;
                     db.bigItemDao().insert(item);
