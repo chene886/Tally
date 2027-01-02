@@ -804,13 +804,42 @@ class MiuixAssetsPage(
         val secSyncTime = ThsSecuritiesSync.lastSyncTime(activity)
         val secAccount = remember(item.id, secSyncTime) { securitiesAccountForAsset(item.id) }
         var holdingsExpanded by remember(item.id) { mutableStateOf(false) }
-        Column(modifier = modifier) {
+        // 子项/持仓展开区在资产项卡片内部展示（不再单独出小卡片）；
+        // 添加/编辑/排序子项在资产项编辑页管理，资产页只看。
+        val subItemsContent: @Composable () -> Unit = {
+            if (item.type != 4) {
+                AssetSubItemsToggle(
+                    item = item,
+                    subItems = subItems,
+                    isSecurities = secAccount != null,
+                    syncTime = secSyncTime,
+                    expanded = holdingsExpanded,
+                    onToggle = {
+                        HapticUtils.tap(hostView, HapticUtils.Scope.TAB_FILTER)
+                        holdingsExpanded = !holdingsExpanded
+                    }
+                )
+                if (holdingsExpanded) {
+                    if (subItems.isEmpty() && secAccount != null) {
+                        // 升级前缓存的持仓（尚未重新同步生成子项）走旧缓存展示
+                        SecuritiesHoldingsPanel(account = secAccount, syncTime = secSyncTime)
+                    } else {
+                        AssetSubItemsPanel(
+                            item = item,
+                            subItems = subItems,
+                            isSecurities = secAccount != null,
+                            syncTime = secSyncTime
+                        )
+                    }
+                }
+            }
+        }
         if (item.type == 3) {
             InvestmentAssetCard(
                 item = item,
                 isDefault = item.id == defaultAssetId,
                 isCustomBg = isCustomBg,
-                modifier = Modifier,
+                modifier = modifier,
                 shareText = shareText,
                 onClick = { bounds ->
                     HapticUtils.tap(hostView, HapticUtils.Scope.BUTTON_ACTION)
@@ -819,7 +848,8 @@ class MiuixAssetsPage(
                 onLongClick = {
                     HapticUtils.longPress(hostView)
                     toggleDefaultAsset(item)
-                }
+                },
+                extraContent = subItemsContent
             )
         } else {
             NormalAssetCard(
@@ -827,7 +857,7 @@ class MiuixAssetsPage(
                 isDefault = item.id == defaultAssetId,
                 isCurrencyEnabled = isCurrencyEnabled,
                 isCustomBg = isCustomBg,
-                modifier = Modifier,
+                modifier = modifier,
                 shareText = shareText,
                 onClick = { bounds ->
                     HapticUtils.tap(hostView, HapticUtils.Scope.BUTTON_ACTION)
@@ -840,37 +870,9 @@ class MiuixAssetsPage(
                 onLongClick = {
                     HapticUtils.longPress(hostView)
                     toggleDefaultAsset(item)
-                }
+                },
+                extraContent = subItemsContent
             )
-        }
-        if (item.type != 4) {
-            Spacer(modifier = Modifier.height(6.dp))
-            AssetSubItemsToggle(
-                item = item,
-                subItems = subItems,
-                isSecurities = secAccount != null,
-                syncTime = secSyncTime,
-                expanded = holdingsExpanded,
-                onToggle = {
-                    HapticUtils.tap(hostView, HapticUtils.Scope.TAB_FILTER)
-                    holdingsExpanded = !holdingsExpanded
-                }
-            )
-            if (holdingsExpanded) {
-                Spacer(modifier = Modifier.height(6.dp))
-                if (subItems.isEmpty() && secAccount != null) {
-                    // 升级前缓存的持仓（尚未重新同步生成子项）走旧缓存展示
-                    SecuritiesHoldingsPanel(account = secAccount, syncTime = secSyncTime)
-                } else {
-                    AssetSubItemsPanel(
-                        item = item,
-                        subItems = subItems,
-                        isSecurities = secAccount != null,
-                        syncTime = secSyncTime
-                    )
-                }
-            }
-        }
         }
     }
 
@@ -896,7 +898,7 @@ class MiuixAssetsPage(
         }
     }
 
-    /** 资产项下方的子项展开行（证券账户显示为持仓明细；不影响卡片本身点击编辑）。 */
+    /** 资产项卡片内部的子项展开行（证券账户显示为持仓明细；不影响卡片本身点击编辑）。 */
     @Composable
     private fun AssetSubItemsToggle(
         item: AssetAccount,
@@ -917,9 +919,8 @@ class MiuixAssetsPage(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(colors.surfaceContainer.copy(alpha = 0.55f))
                 .clickable { onToggle() }
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -970,7 +971,7 @@ class MiuixAssetsPage(
                 "amount_desc" -> subItems.sortedByDescending { it.amount }
                 "amount_asc" -> subItems.sortedBy { it.amount }
                 "name" -> subItems.sortedBy { it.name.orEmpty() }
-                else -> subItems.sortedWith(compareBy({ it.sortOrder }, { it.id }))
+                else -> subItems.sortedWith(compareBy({ !it.pinned }, { it.sortOrder }, { it.id }))
             }
         }
         val sortLabel = when (sortMode) {
@@ -982,9 +983,7 @@ class MiuixAssetsPage(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(colors.surfaceContainer.copy(alpha = 0.38f))
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .padding(horizontal = 16.dp, vertical = 4.dp)
         ) {
             if (subItems.size > 1) {
                 Row(
@@ -1015,19 +1014,14 @@ class MiuixAssetsPage(
             }
             if (subItems.isEmpty()) {
                 Text(
-                    text = "暂无子项。添加子项后，该资产项金额将自动等于子项金额之和。",
+                    text = "暂无子项。点资产项进入编辑页可添加子项，添加后该资产项金额自动等于子项金额之和。",
                     fontSize = 12.sp,
                     color = colors.onSurfaceVariantSummary
                 )
                 Spacer(modifier = Modifier.height(8.dp))
             } else {
                 sortedSubItems.forEach { sub ->
-                    AssetSubItemRow(
-                        item, sub, masked,
-                        showMoveButtons = sortMode == "manual" &&
-                            sub.source == AssetSubItem.SOURCE_MANUAL,
-                        onMove = { dir -> moveSubItem(subItems, sub, dir) }
-                    )
+                    AssetSubItemRow(item, sub, masked)
                     Spacer(modifier = Modifier.height(10.dp))
                 }
             }
@@ -1043,17 +1037,6 @@ class MiuixAssetsPage(
                     fontSize = 12.sp,
                     color = colors.onSurfaceVariantSummary
                 )
-            } else {
-                Text(
-                    text = "+ 添加子项",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.primary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { showSubItemDialog(item, null) }
-                        .padding(horizontal = 6.dp, vertical = 6.dp)
-                )
             }
         }
     }
@@ -1063,8 +1046,6 @@ class MiuixAssetsPage(
         item: AssetAccount,
         sub: AssetSubItem,
         masked: Boolean,
-        showMoveButtons: Boolean = false,
-        onMove: (Int) -> Unit = {},
     ) {
         val colors = MiuixTheme.colorScheme
         val pct = if (item.amount != 0.0) sub.amount / item.amount * 100 else null
@@ -1122,7 +1103,7 @@ class MiuixAssetsPage(
                 )
                 .then(
                     if (sub.source == AssetSubItem.SOURCE_MANUAL) {
-                        Modifier.clickable { showSubItemDialog(item, sub) }
+                        Modifier.clickable { MiuixAssetEditorActivity.startForEdit(activity, item.id) }
                     } else {
                         Modifier
                     }
@@ -1136,7 +1117,7 @@ class MiuixAssetsPage(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = sub.name.orEmpty(),
+                        text = (if (sub.pinned) "📌 " else "") + sub.name.orEmpty(),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = mainTextColor
@@ -1144,29 +1125,6 @@ class MiuixAssetsPage(
                     if (subText.isNotEmpty()) {
                         Text(text = subText, fontSize = 12.sp, color = subTextColor)
                     }
-                }
-                if (showMoveButtons) {
-                    Column {
-                        Text(
-                            text = "↑",
-                            fontSize = 14.sp,
-                            color = colors.primary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable { onMove(-1) }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                        Text(
-                            text = "↓",
-                            fontSize = 14.sp,
-                            color = colors.primary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable { onMove(1) }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
@@ -1229,143 +1187,6 @@ class MiuixAssetsPage(
         }
     }
 
-    /** 手动排序：与相邻子项交换 sortOrder 并持久化。 */
-    private fun moveSubItem(subItems: List<AssetSubItem>, sub: AssetSubItem, dir: Int) {
-        val ordered = subItems.sortedWith(compareBy({ it.sortOrder }, { it.id }))
-        val idx = ordered.indexOfFirst { it.id == sub.id }
-        val swapIdx = idx + dir
-        if (idx < 0 || swapIdx !in ordered.indices) return
-        val other = ordered[swapIdx]
-        AppDatabase.databaseWriteExecutor.execute {
-            val db = AppDatabase.getDatabase(activity)
-            // 归一化 sortOrder 后交换，避免历史 sortOrder 重复导致交换无效
-            ordered.forEachIndexed { i, s ->
-                if (s.sortOrder != i) {
-                    s.sortOrder = i
-                    db.assetSubItemDao().update(s)
-                }
-            }
-            val a = ordered[idx]
-            val b = ordered[swapIdx]
-            val tmp = a.sortOrder
-            a.sortOrder = b.sortOrder
-            b.sortOrder = tmp
-            db.assetSubItemDao().update(a)
-            db.assetSubItemDao().update(b)
-        }
-    }
-
-    /** 新增/编辑/删除手动子项（保存后父项金额自动重算为子项之和）。 */
-    private fun showSubItemDialog(item: AssetAccount, existing: AssetSubItem?) {
-        val pad = (16 * activity.resources.displayMetrics.density).toInt()
-        val layout = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad / 2, pad, 0)
-        }
-        val nameInput = android.widget.EditText(activity).apply {
-            hint = "子项名称"
-            setText(existing?.name.orEmpty())
-        }
-        val amountInput = android.widget.EditText(activity).apply {
-            hint = "金额"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
-                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or
-                android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
-            if (existing != null) {
-                setText(String.format(Locale.US, "%.2f", existing.amount))
-            }
-        }
-        val noteInput = android.widget.EditText(activity).apply {
-            hint = "备注（可选）"
-            setText(existing?.note.orEmpty())
-        }
-        // 颜色选择与资产项同口径：默认/红色/绿色/自定义HEX
-        val colorOptions = listOf("默认颜色", "红色背景", "绿色背景", "自定义")
-        val colorSpinner = android.widget.Spinner(activity).apply {
-            adapter = android.widget.ArrayAdapter(
-                activity, android.R.layout.simple_spinner_dropdown_item, colorOptions
-            )
-            setSelection((existing?.colorType ?: 0).coerceIn(0, colorOptions.lastIndex))
-        }
-        val hexInput = android.widget.EditText(activity).apply {
-            hint = "自定义颜色（示例：#4A90E2，选「自定义」时填）"
-            setText(existing?.customColorHex.orEmpty())
-        }
-        // 图标与资产项同口径：粘贴 SVG 代码
-        val svgInput = android.widget.EditText(activity).apply {
-            hint = "SVG 图标代码（可选，粘贴 SVG 即可）"
-            minLines = 2
-            maxLines = 4
-            setText(existing?.svgIcon.orEmpty())
-        }
-        layout.addView(nameInput)
-        layout.addView(amountInput)
-        layout.addView(noteInput)
-        layout.addView(colorSpinner)
-        layout.addView(hexInput)
-        layout.addView(svgInput)
-        val builder = android.app.AlertDialog.Builder(activity)
-            .setTitle(if (existing == null) "添加子项" else "编辑子项")
-            .setMessage("有子项时，「${item.name.orEmpty()}」金额自动等于子项金额之和。")
-            .setView(layout)
-            .setNegativeButton("取消", null)
-            .setPositiveButton("保存") { _, _ ->
-                val name = nameInput.text.toString().trim()
-                val amount = amountInput.text.toString().trim().toDoubleOrNull()
-                if (name.isEmpty() || amount == null) {
-                    Toast.makeText(activity, "请输入子项名称和有效金额", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                val note = noteInput.text.toString().trim()
-                val colorType = colorSpinner.selectedItemPosition
-                var customHex = ""
-                if (colorType == 3) {
-                    val raw = hexInput.text.toString().trim()
-                    val normalized = if (raw.startsWith("#")) raw else "#$raw"
-                    try {
-                        AndroidColor.parseColor(normalized)
-                        customHex = normalized
-                    } catch (_: Exception) {
-                        Toast.makeText(
-                            activity, "自定义色值格式不正确（示例：#4A90E2）", Toast.LENGTH_SHORT
-                        ).show()
-                        return@setPositiveButton
-                    }
-                }
-                val svgIcon = AssetIconHelper.normalizeSvg(svgInput.text.toString())
-                if (svgIcon.isNotEmpty() &&
-                    AssetIconHelper.createSvgDrawable(activity, svgIcon) == null
-                ) {
-                    Toast.makeText(activity, "SVG 解析失败，请检查代码", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                AppDatabase.databaseWriteExecutor.execute {
-                    val db = AppDatabase.getDatabase(activity)
-                    if (existing == null) {
-                        AssetSubItemManager.addManual(
-                            db, item.id, name, amount, note, colorType, customHex, svgIcon
-                        )
-                    } else {
-                        existing.name = name
-                        existing.amount = amount
-                        existing.note = note
-                        existing.colorType = colorType
-                        existing.customColorHex = customHex
-                        existing.svgIcon = svgIcon
-                        AssetSubItemManager.updateManual(db, existing)
-                    }
-                }
-            }
-        if (existing != null) {
-            builder.setNeutralButton("删除子项") { _, _ ->
-                AppDatabase.databaseWriteExecutor.execute {
-                    AssetSubItemManager.delete(AppDatabase.getDatabase(activity), existing)
-                }
-            }
-        }
-        builder.show()
-    }
-
     /** 资产页内展开的持仓明细：每只股票市值/今日涨跌/占账户占比，底部闲置资金。 */
     @Composable
     private fun SecuritiesHoldingsPanel(account: org.json.JSONObject, syncTime: Long) {
@@ -1379,9 +1200,7 @@ class MiuixAssetsPage(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(colors.surfaceContainer.copy(alpha = 0.38f))
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .padding(horizontal = 16.dp, vertical = 4.dp)
         ) {
             if (positions == null || positions.length() == 0) {
                 Text(
@@ -1682,6 +1501,7 @@ class MiuixAssetsPage(
         shareText: String? = null,
         onClick: (CardSourceBounds?) -> Unit,
         onLongClick: () -> Unit,
+        extraContent: @Composable () -> Unit = {},
     ) {
         val colors = MiuixTheme.colorScheme
         val hostView = LocalView.current
@@ -1825,7 +1645,7 @@ class MiuixAssetsPage(
                     .clip(RoundedCornerShape(16.dp))
                     .background(tintedColor)
             }
-            Box(modifier = cardModifier) { cardContent() }
+            Box(modifier = cardModifier) { Column { cardContent(); extraContent() } }
         } else {
             MiuixSubPageCard(
                 modifier = modifier
@@ -1833,7 +1653,10 @@ class MiuixAssetsPage(
                     .onGloballyPositioned { cardCoords = it },
                 cornerRadius = 16.dp
             ) {
-                cardContent()
+                Column {
+                    cardContent()
+                    extraContent()
+                }
             }
         }
     }
@@ -1848,6 +1671,7 @@ class MiuixAssetsPage(
         shareText: String? = null,
         onClick: (CardSourceBounds?) -> Unit,
         onLongClick: () -> Unit,
+        extraContent: @Composable () -> Unit = {},
     ) {
         val colors = MiuixTheme.colorScheme
         val hostView = LocalView.current
@@ -1953,7 +1777,7 @@ class MiuixAssetsPage(
                     .clip(RoundedCornerShape(16.dp))
                     .background(tintedColor)
             }
-            Box(modifier = cardModifier) { cardContent() }
+            Box(modifier = cardModifier) { Column { cardContent(); extraContent() } }
         } else {
             MiuixSubPageCard(
                 modifier = modifier
@@ -1961,7 +1785,10 @@ class MiuixAssetsPage(
                     .onGloballyPositioned { cardCoords = it },
                 cornerRadius = 16.dp
             ) {
-                cardContent()
+                Column {
+                    cardContent()
+                    extraContent()
+                }
             }
         }
     }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,7 +50,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -62,6 +67,8 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider
 import com.example.budgetapp.database.AppDatabase
 import com.example.budgetapp.database.AssetAccount
+import com.example.budgetapp.database.AssetSubItem
+import com.example.budgetapp.database.AssetSubItemManager
 import com.example.budgetapp.service.DailyInterestService
 import com.example.budgetapp.util.AssetCategoryManager
 import com.example.budgetapp.util.AssetIconHelper
@@ -369,14 +376,59 @@ private fun MiuixAssetEditorForm(
     }
     // 有子项时金额由子项汇总，编辑页不可直接改总额
     var subItemCount by remember(existing?.id) { mutableIntStateOf(0) }
-    LaunchedEffect(existing?.id) {
+    var subItems by remember(existing?.id) { mutableStateOf<List<AssetSubItem>>(emptyList()) }
+    var subEditMode by remember(existing?.id) { mutableStateOf(false) }
+    var draggingSubId by remember { mutableIntStateOf(0) }
+    var dragOffsetY by remember { mutableStateOf(0f) }
+    var showSubForm by remember { mutableStateOf(false) }
+    var editingSubId by remember { mutableIntStateOf(0) }
+    var subName by remember { mutableStateOf("") }
+    var subAmount by remember { mutableStateOf("") }
+    var subNote by remember { mutableStateOf("") }
+    var subColorIndex by remember { mutableIntStateOf(0) }
+    var subCustomHex by remember { mutableStateOf("#3482FF") }
+    var subCustomColor by remember { mutableStateOf(Color(0xFF3482FF)) }
+    var subSvg by remember { mutableStateOf("") }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    fun reloadSubItems() {
         val id = existing?.id ?: 0
-        if (id != 0) {
-            subItemCount = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                AppDatabase.getDatabase(context).assetSubItemDao().countByAsset(id)
+        if (id == 0) return
+        Thread {
+            val list = AppDatabase.getDatabase(context).assetSubItemDao().getByAssetSync(id)
+                .sortedWith(compareBy({ !it.pinned }, { it.sortOrder }, { it.id }))
+            mainHandler.post {
+                subItems = list
+                subItemCount = list.size
+                if (list.size > 0) {
+                    amountText = String.format(Locale.US, "%.2f", list.sumOf { it.amount })
+                }
             }
-        }
+        }.start()
     }
+    fun persistSubOrder() {
+        val snapshot = subItems
+        Thread {
+            val db = AppDatabase.getDatabase(context)
+            snapshot.forEachIndexed { index, itm ->
+                itm.sortOrder = index
+                itm.updatedAt = System.currentTimeMillis()
+                db.assetSubItemDao().update(itm)
+            }
+        }.start()
+    }
+    fun openSubForm(sub: AssetSubItem?) {
+        editingSubId = sub?.id ?: 0
+        subName = sub?.name.orEmpty()
+        subAmount = if (sub != null) String.format(Locale.US, "%.2f", sub.amount) else ""
+        subNote = sub?.note.orEmpty()
+        subColorIndex = (sub?.colorType ?: 0).coerceIn(0, 3)
+        val hex = sub?.customColorHex?.trim().orEmpty()
+        subCustomHex = if (hex.isEmpty()) "#3482FF" else if (hex.startsWith("#")) hex else "#$hex"
+        subCustomColor = try { Color(AndroidColor.parseColor(subCustomHex)) } catch (_: Exception) { Color(0xFF3482FF) }
+        subSvg = sub?.svgIcon.orEmpty()
+        showSubForm = true
+    }
+    LaunchedEffect(existing?.id) { reloadSubItems() }
     var currencyIndex by remember(existing?.id) {
         val sym = existing?.currencySymbol?.takeIf { it.isNotEmpty() } ?: "¥"
         mutableIntStateOf(currencySymbols.indexOf(sym).coerceAtLeast(0))
@@ -608,7 +660,7 @@ private fun MiuixAssetEditorForm(
                             )
                             if (subItemCount > 0) {
                                 Text(
-                                    text = "已有 $subItemCount 个子项，金额由子项自动汇总，此处修改不会生效；请在资产页展开子项增删改。",
+                                    text = "已有 $subItemCount 个子项，金额由子项自动汇总，此处修改不会生效；请在下方「子项」区增删改。",
                                     fontSize = 12.sp,
                                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                 )
@@ -1068,6 +1120,201 @@ private fun MiuixAssetEditorForm(
                 }
             }
 
+            // 4.5 子项管理（编辑模式；新建先保存账户）
+            if (currentType != 4) {
+                item {
+                    SmallTitle(text = "子项")
+                    MiuixSubPageCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (!isEdit || existing == null) {
+                                Text(
+                                    text = "保存账户后，可在这里添加子项（如证券持仓、银行卡内分户）；有子项后账户金额自动等于子项之和。",
+                                    fontSize = 13.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (subItems.isEmpty()) "暂无子项" else "共 ${subItems.size} 个子项 · 合计 ${String.format(Locale.US, "%.2f", subItems.sumOf { it.amount })}",
+                                        fontSize = 13.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                    if (subItems.size > 1) {
+                                        Text(
+                                            text = if (subEditMode) "完成" else "编辑",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MiuixTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    HapticUtils.tap(hostView)
+                                                    subEditMode = !subEditMode
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                if (subEditMode && subItems.size > 1) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("规则排序", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            listOf("金额↓" to "amount_desc", "金额↑" to "amount_asc", "名称" to "name").forEach { (label, mode) ->
+                                                Text(
+                                                    text = label, fontSize = 13.sp,
+                                                    color = MiuixTheme.colorScheme.primary,
+                                                    modifier = Modifier.clickable {
+                                                        val sorted = when (mode) {
+                                                            "amount_desc" -> subItems.sortedByDescending { it.amount }
+                                                            "amount_asc" -> subItems.sortedBy { it.amount }
+                                                            else -> subItems.sortedBy { it.name.orEmpty() }
+                                                        }
+                                                        // 固顶组保持在前
+                                                        subItems = sorted.sortedBy { !it.pinned }
+                                                        persistSubOrder()
+                                                    }.padding(vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        Text("固顶        移到最前        拖动", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                    }
+                                }
+                                val rowHeightPx = with(LocalDensity.current) { 60.dp.toPx() }
+                                subItems.forEach { sub ->
+                                    val isDragging = draggingSubId == sub.id
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(60.dp)
+                                            .zIndex(if (isDragging) 1f else 0f)
+                                            .graphicsLayer {
+                                                translationY = if (isDragging) dragOffsetY else 0f
+                                                shadowElevation = if (isDragging) 8f else 0f
+                                            }
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(
+                                                if (isDragging) MiuixTheme.colorScheme.surfaceContainer
+                                                else Color.Transparent
+                                            )
+                                            .clickable(enabled = !subEditMode) {
+                                                if (sub.source == AssetSubItem.SOURCE_THS) {
+                                                    Toast.makeText(context, "持仓子项由同花顺同步维护，不能手动修改", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    openSubForm(sub)
+                                                }
+                                            }
+                                            .padding(horizontal = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = (if (sub.pinned) "📌 " else "") + sub.name.orEmpty(),
+                                                fontSize = 15.sp, maxLines = 1
+                                            )
+                                            Text(
+                                                text = String.format(Locale.US, "%.2f", sub.amount) +
+                                                    if (sub.source == AssetSubItem.SOURCE_THS) " · 同花顺同步" else "",
+                                                fontSize = 12.sp,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                            )
+                                        }
+                                        if (subEditMode) {
+                                            Text(
+                                                text = "📌", fontSize = 16.sp,
+                                                color = if (sub.pinned) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                modifier = Modifier.clickable {
+                                                    sub.pinned = !sub.pinned
+                                                    val rest = subItems.filter { it.id != sub.id }
+                                                    val pinnedCount = rest.count { it.pinned }
+                                                    subItems = rest.toMutableList().apply {
+                                                        add(if (sub.pinned) pinnedCount else pinnedCount, sub)
+                                                    }
+                                                    persistSubOrder()
+                                                }.padding(horizontal = 10.dp, vertical = 8.dp)
+                                            )
+                                            Text(
+                                                text = "⤒", fontSize = 18.sp,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                modifier = Modifier.clickable {
+                                                    subItems = listOf(sub) + subItems.filter { it.id != sub.id }
+                                                    persistSubOrder()
+                                                }.padding(horizontal = 10.dp, vertical = 8.dp)
+                                            )
+                                            Text(
+                                                text = "≡", fontSize = 22.sp,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                modifier = Modifier
+                                                    .pointerInput(sub.id) {
+                                                        detectVerticalDragGestures(
+                                                            onDragStart = {
+                                                                draggingSubId = sub.id
+                                                                dragOffsetY = 0f
+                                                            },
+                                                            onDragEnd = {
+                                                                draggingSubId = 0
+                                                                dragOffsetY = 0f
+                                                                persistSubOrder()
+                                                            },
+                                                            onDragCancel = {
+                                                                draggingSubId = 0
+                                                                dragOffsetY = 0f
+                                                                persistSubOrder()
+                                                            }
+                                                        ) { change, dragAmount ->
+                                                            change.consume()
+                                                            dragOffsetY += dragAmount
+                                                            val steps = kotlin.math.round(dragOffsetY / rowHeightPx).toInt()
+                                                            if (steps != 0) {
+                                                                val cur = subItems.indexOfFirst { it.id == sub.id }
+                                                                val target = (cur + steps).coerceIn(0, subItems.lastIndex)
+                                                                if (target != cur) {
+                                                                    val moved = subItems.toMutableList()
+                                                                    val itm = moved.removeAt(cur)
+                                                                    moved.add(target, itm)
+                                                                    subItems = moved
+                                                                    dragOffsetY -= (target - cur) * rowHeightPx
+                                                                    HapticUtils.tick(hostView)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = "+ 添加子项",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MiuixTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { openSubForm(null) }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // 5. 操作按钮
             item {
                 Spacer(modifier = Modifier.height(4.dp))
@@ -1242,6 +1489,110 @@ private fun MiuixAssetEditorForm(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
+                }
+            }
+        }
+
+        // 子项添加/编辑（与资产项编辑一致的表单样式）
+        WindowDialog(
+            show = showSubForm,
+            title = if (editingSubId == 0) "添加子项" else "编辑子项",
+            onDismissRequest = { showSubForm = false }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextField(
+                    value = subName, onValueChange = { subName = it },
+                    label = "子项名称", singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TextField(
+                    value = subAmount, onValueChange = { subAmount = sanitizeSignedDecimal(it) },
+                    label = "金额", singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TextField(
+                    value = subNote, onValueChange = { subNote = it },
+                    label = "备注（可选）", singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                SuperDropdown(
+                    title = "卡片颜色",
+                    items = colorOptions,
+                    selectedIndex = subColorIndex,
+                    onSelectedIndexChange = { subColorIndex = it }
+                )
+                if (subColorIndex == 3) {
+                    ColorPalette(
+                        color = subCustomColor,
+                        onColorChanged = { c ->
+                            subCustomColor = c
+                            subCustomHex = String.format(Locale.US, "#%06X", c.toArgb() and 0xFFFFFF)
+                        },
+                        showPreview = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                TextField(
+                    value = subSvg, onValueChange = { subSvg = it },
+                    label = "SVG 图标代码（可选）", singleLine = false,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (editingSubId != 0) {
+                        TextButton(
+                            text = "删除子项",
+                            onClick = {
+                                val target = subItems.firstOrNull { it.id == editingSubId }
+                                showSubForm = false
+                                if (target != null) {
+                                    Thread {
+                                        val db = AppDatabase.getDatabase(context)
+                                        AssetSubItemManager.delete(db, target)
+                                        reloadSubItems()
+                                    }.start()
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    TextButton(
+                        text = "保存",
+                        onClick = {
+                            val nm = subName.trim()
+                            val amt = subAmount.trim().toDoubleOrNull()
+                            if (nm.isEmpty() || amt == null) {
+                                Toast.makeText(context, "请输入子项名称和有效金额", Toast.LENGTH_SHORT).show()
+                                return@TextButton
+                            }
+                            val assetId = existing?.id ?: 0
+                            showSubForm = false
+                            Thread {
+                                val db = AppDatabase.getDatabase(context)
+                                if (editingSubId == 0) {
+                                    AssetSubItemManager.addManual(
+                                        db, assetId, nm, amt, subNote.trim(),
+                                        subColorIndex, if (subColorIndex == 3) subCustomHex else "", subSvg.trim()
+                                    )
+                                } else {
+                                    subItems.firstOrNull { it.id == editingSubId }?.let { itm ->
+                                        itm.name = nm
+                                        itm.amount = amt
+                                        itm.note = subNote.trim()
+                                        itm.colorType = subColorIndex
+                                        itm.customColorHex = if (subColorIndex == 3) subCustomHex else ""
+                                        itm.svgIcon = subSvg.trim()
+                                        AssetSubItemManager.updateManual(db, itm)
+                                    }
+                                }
+                                reloadSubItems()
+                            }.start()
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }

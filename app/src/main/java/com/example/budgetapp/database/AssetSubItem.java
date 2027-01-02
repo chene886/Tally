@@ -24,6 +24,9 @@ public class AssetSubItem {
     public double amount;
     public String note = "";
     public int sortOrder;
+    /** 固顶：手动排序时固顶子项排在最前组。 */
+    @ColumnInfo(defaultValue = "0")
+    public boolean pinned = false;
     public int source = SOURCE_MANUAL;
     /** 同步来源的稳定键（股票代码 / CASH），手动子项为空。 */
     public String sourceKey = "";
