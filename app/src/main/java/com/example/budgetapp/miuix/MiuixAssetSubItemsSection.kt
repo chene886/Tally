@@ -657,7 +657,7 @@ fun AssetSubItemsSection(
                                         .firstOrNull { it.id == editId }
                                 } else null
                                 val itm = existing ?: AssetSubItem().apply {
-                                    assetId = targetAssetId
+                                    this.assetId = targetAssetId
                                     sortOrder = (db.assetSubItemDao().getByAssetSync(targetAssetId)
                                         .maxOfOrNull { it.sortOrder } ?: -1) + 1
                                     createdAt = System.currentTimeMillis()
