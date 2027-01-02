@@ -508,7 +508,6 @@ fun MiuixKeywordSettingScreen(onBack: () -> Unit) {
     MiuixAdaptiveScaffold(title = "关键字设置", onBack = onBack) { paddingValues, listState ->
         LazyColumn(
             state = listState,
-            userScrollEnabled = draggingCat == null,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 12.dp,
@@ -723,7 +722,6 @@ fun MiuixAiModelManagerScreen(modelType: String, onBack: () -> Unit) {
     ) { paddingValues, listState ->
         LazyColumn(
             state = listState,
-            userScrollEnabled = draggingCat == null,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 12.dp,
@@ -978,7 +976,6 @@ fun MiuixAiCategoryRuleScreen(onBack: () -> Unit) {
     ) { paddingValues, listState ->
         LazyColumn(
             state = listState,
-            userScrollEnabled = draggingCat == null,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 12.dp,
@@ -1338,7 +1335,6 @@ fun MiuixAiPromptEditorScreen(
     MiuixAdaptiveScaffold(title = "AI 提示词编辑器", onBack = onBack) { paddingValues, listState ->
         LazyColumn(
             state = listState,
-            userScrollEnabled = draggingCat == null,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 12.dp,
