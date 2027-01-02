@@ -903,6 +903,7 @@ class MiuixAssetsPage(
                     HapticUtils.longPress(hostView)
                     toggleDefaultAsset(item)
                 },
+                subItemCount = subItems.size,
                 extraContent = subItemsContent
             )
         } else {
@@ -925,11 +926,36 @@ class MiuixAssetsPage(
                     HapticUtils.longPress(hostView)
                     toggleDefaultAsset(item)
                 },
+                subItemCount = subItems.size,
                 extraContent = subItemsContent
             )
         }
     }
 
+    /** 子项数量小圆气泡徽标（无子项不显示）。 */
+    @Composable
+    private fun SubItemCountBadge(count: Int, onHighlight: Boolean) {
+        if (count <= 0) return
+        val colors = MiuixTheme.colorScheme
+        Box(
+            modifier = Modifier
+                .padding(start = 6.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(
+                    if (onHighlight) Color.White.copy(alpha = 0.25f)
+                    else colors.primary.copy(alpha = 0.12f)
+                )
+                .padding(horizontal = 6.dp, vertical = 1.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = count.toString(),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (onHighlight) Color.White else colors.primary
+            )
+        }
+    }
 
     /** 按绑定 assetId 从同花顺持仓缓存里找对应账户（多账户各自对应；单账户兼容旧绑定）。 */
     private fun securitiesAccountForAsset(assetId: Int): org.json.JSONObject? {
@@ -1530,6 +1556,7 @@ class MiuixAssetsPage(
         shareText: String? = null,
         onClick: (CardSourceBounds?) -> Unit,
         onLongClick: () -> Unit,
+        subItemCount: Int = 0,
         extraContent: @Composable () -> Unit = {},
     ) {
         val colors = MiuixTheme.colorScheme
@@ -1622,14 +1649,18 @@ class MiuixAssetsPage(
                     Spacer(modifier = Modifier.width(12.dp))
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = item.name.orEmpty(),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (hasHighlight) highlightTextColor else colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = item.name.orEmpty(),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (hasHighlight) highlightTextColor else colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        SubItemCountBadge(subItemCount, hasHighlight)
+                    }
                     if (subtitleWithShare.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
@@ -1693,6 +1724,7 @@ class MiuixAssetsPage(
         shareText: String? = null,
         onClick: (CardSourceBounds?) -> Unit,
         onLongClick: () -> Unit,
+        subItemCount: Int = 0,
         extraContent: @Composable () -> Unit = {},
     ) {
         val colors = MiuixTheme.colorScheme
@@ -1780,6 +1812,7 @@ class MiuixAssetsPage(
                     color = textColor,
                     modifier = Modifier.weight(1f)
                 )
+                SubItemCountBadge(subItemCount, hasHighlight)
             }
         }
 
