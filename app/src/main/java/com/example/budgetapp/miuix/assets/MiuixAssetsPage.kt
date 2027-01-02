@@ -995,13 +995,7 @@ class MiuixAssetsPage(
             }
             if (isSecurities) {
                 Text(
-                    text = "持仓子项由同花顺同步自动维护，不可手动修改" +
-                        if (syncTime > 0) {
-                            " · 数据同步于 " + java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
-                                .format(java.util.Date(syncTime))
-                        } else {
-                            ""
-                        },
+                    text = "持仓子项由同花顺同步自动维护，不可手动修改",
                     fontSize = 12.sp,
                     color = colors.onSurfaceVariantSummary
                 )
@@ -1512,7 +1506,6 @@ class MiuixAssetsPage(
             } else {
                 ThsSecuritiesSync.todayProfitPct(activity)
             }
-            val syncTime = ThsSecuritiesSync.lastSyncTime(activity)
             val profitText = if (isMasked) {
                 "今日 ${PrivacyMaskManager.MASK_TEXT}"
             } else if (profit != null) {
@@ -1521,13 +1514,7 @@ class MiuixAssetsPage(
             } else {
                 "证券账户"
             }
-            val timeText = if (syncTime > 0) {
-                " · 同步 " + java.text.SimpleDateFormat("HH:mm", Locale.CHINA)
-                    .format(java.util.Date(syncTime))
-            } else {
-                ""
-            }
-            profitText + timeText
+            profitText
         } else {
             item.assetCategory.orEmpty()
         }
