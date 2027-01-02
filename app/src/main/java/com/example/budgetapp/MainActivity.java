@@ -127,29 +127,30 @@ public class MainActivity extends AppCompatActivity {
                         int recordCount = 0;
                         int assetCount = 0;
 
+                        // 先入库资产与子项拿到新旧 id 映射，再映射账单引用后入库，
+                        // 避免账单的资产/子项 id 指向备份内的旧 id
+                        java.util.Map<Integer, Integer> idMap = new java.util.HashMap<>();
+                        java.util.Map<Integer, Integer> subItemIdMap = new java.util.HashMap<>();
+                        if (data.assets != null && !data.assets.isEmpty()) {
+                            assetCount = data.assets.size();
+                            AppDatabase db = AppDatabase.getDatabase(appCtx);
+                            for (AssetAccount a : data.assets) {
+                                int oldId = a.id;
+                                a.id = 0;
+                                long newId = db.assetAccountDao().insert(a);
+                                if (oldId != 0) idMap.put(oldId, (int) newId);
+                            }
+                            subItemIdMap = BackupManager.restoreAssetSubItems(appCtx, data, idMap);
+                        }
+
                         if (data.records != null && !data.records.isEmpty()) {
                             for (Transaction t : data.records) {
                                 Transaction newT = t;
                                 newT.id = 0;
+                                BackupManager.remapTransactionIdsInMemory(newT, idMap, subItemIdMap);
                                 financeViewModel.addTransaction(newT);
                             }
                             recordCount = data.records.size();
-                        }
-
-                        if (data.assets != null && !data.assets.isEmpty()) {
-                            assetCount = data.assets.size();
-                            // 后台入库并记录新旧 id 映射，资产子项按映射恢复
-                            AppDatabase.databaseWriteExecutor.execute(() -> {
-                                AppDatabase db = AppDatabase.getDatabase(appCtx);
-                                java.util.Map<Integer, Integer> idMap = new java.util.HashMap<>();
-                                for (AssetAccount a : data.assets) {
-                                    int oldId = a.id;
-                                    a.id = 0;
-                                    long newId = db.assetAccountDao().insert(a);
-                                    if (oldId != 0) idMap.put(oldId, (int) newId);
-                                }
-                                BackupManager.restoreAssetSubItems(appCtx, data, idMap);
-                            });
                         }
 
                         final int finalRecordCount = recordCount;

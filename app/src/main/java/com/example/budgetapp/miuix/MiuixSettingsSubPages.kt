@@ -925,9 +925,13 @@ internal fun MiuixWebdavScreen(activity: ComponentActivity, onBack: () -> Unit) 
                                         db.transactionDao().insertAll(data.records)
                                     }
                                     data.assets?.forEach { db.assetAccountDao().insert(it) }
-                                    // 资产 id 全量恢复不变，子项按恒等映射恢复
-                                    com.example.budgetapp.BackupManager.restoreAssetSubItems(
+                                    // 资产 id 全量恢复不变，子项按恒等映射恢复；
+                                    // 子项 id 重新生成，账单子项引用同步映射
+                                    val subItemIdMap = com.example.budgetapp.BackupManager.restoreAssetSubItems(
                                         appCtx, data, null
+                                    )
+                                    com.example.budgetapp.BackupManager.remapRestoredTransactionIds(
+                                        db, null, subItemIdMap, null
                                     )
                                     if (!data.goals.isNullOrEmpty()) {
                                         db.goalDao().insertAll(data.goals)

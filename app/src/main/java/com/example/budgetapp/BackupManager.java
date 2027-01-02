@@ -841,19 +841,26 @@ public class BackupManager {
 
     /**
      * 恢复资产子项：oldToNewAssetId 为备份内资产 id → 本机资产 id 映射
-     * （WebDAV 全量恢复资产 id 不变时传恒等映射）。先清现有子项再插入，
+     * （WebDAV 全量恢复资产 id 不变时传 null 恒等映射）。先清现有子项再插入，
      * 插入后按子项之和重算父项金额。调用方需在后台线程、资产已入库后调用。
+     * 子项 id 重新生成，返回备份内子项 id → 本机子项 id 映射，调用方须用
+     * {@link #remapRestoredTransactionIds} 把账单的子项引用同步映射，
+     * 否则改账/删账回滚会落到错误子项。旧备份无子项时返回空映射。
      */
-    public static void restoreAssetSubItems(
+    public static Map<Integer, Integer> restoreAssetSubItems(
             Context context, BackupData data, Map<Integer, Integer> oldToNewAssetId) {
-        if (data == null || data.assetSubItems == null) return;
+        Map<Integer, Integer> oldToNewSubItemId = new HashMap<>();
+        if (data == null || data.assetSubItems == null) return oldToNewSubItemId;
         AppDatabase db = AppDatabase.getDatabase(context);
         // 子项整表替换写入同一事务，失败回滚不丢现有子项
-        db.runInTransaction(() -> restoreAssetSubItemsInTransaction(context, data, oldToNewAssetId, db));
+        db.runInTransaction(() -> restoreAssetSubItemsInTransaction(
+                context, data, oldToNewAssetId, db, oldToNewSubItemId));
+        return oldToNewSubItemId;
     }
 
     private static void restoreAssetSubItemsInTransaction(
-            Context context, BackupData data, Map<Integer, Integer> oldToNewAssetId, AppDatabase db) {
+            Context context, BackupData data, Map<Integer, Integer> oldToNewAssetId, AppDatabase db,
+            Map<Integer, Integer> oldToNewSubItemId) {
         db.assetSubItemDao().deleteAll();
         java.util.Set<Integer> parents = new java.util.HashSet<>();
         for (com.example.budgetapp.database.AssetSubItem item : data.assetSubItems) {
@@ -861,6 +868,7 @@ public class BackupManager {
             Integer newAssetId = oldToNewAssetId != null
                     ? oldToNewAssetId.get(item.assetId) : item.assetId;
             if (newAssetId == null || newAssetId == 0) continue;
+            int oldSubItemId = item.id;
             item.id = 0;
             item.assetId = newAssetId;
             if (item.name == null) item.name = "";
@@ -877,11 +885,85 @@ public class BackupManager {
                         && !parent.currencySymbol.trim().isEmpty()
                         ? parent.currencySymbol.trim() : "¥";
             }
-            db.assetSubItemDao().insert(item);
+            long newSubItemId = db.assetSubItemDao().insert(item);
+            item.id = (int) newSubItemId;
+            if (oldSubItemId != 0) oldToNewSubItemId.put(oldSubItemId, item.id);
             parents.add(newAssetId);
         }
         for (int parentId : parents) {
             com.example.budgetapp.database.AssetSubItemManager.recomputeParent(db, parentId);
+        }
+    }
+
+    /**
+     * 把已入库账单里备份内的资产/子项 id 映射为本机 id。
+     * importedTransactionIds 非 null 时只映射本次导入的账单（合并导入，
+     * 不动本地原有账单）；为 null 时映射全部账单（WebDAV 全量覆盖恢复，
+     * 库里账单全部来自备份）。映射不到的引用清零，避免悬空指向错误子项/资产；
+     * 名称快照保留，列表展示不受影响。旧备份账单无子项字段（0）时原样跳过。
+     * 须在后台线程调用，建议与导入写入同一事务。
+     */
+    public static void remapRestoredTransactionIds(
+            AppDatabase db, Map<Integer, Integer> oldToNewAssetId,
+            Map<Integer, Integer> oldToNewSubItemId, Set<Integer> importedTransactionIds) {
+        List<Transaction> all = db.transactionDao().getAllTransactionsSync();
+        if (all == null) return;
+        for (Transaction t : all) {
+            if (t == null) continue;
+            if (importedTransactionIds != null && !importedTransactionIds.contains(t.id)) continue;
+            boolean changed = false;
+            if (oldToNewAssetId != null) {
+                if (t.assetId != 0) {
+                    Integer mapped = oldToNewAssetId.get(t.assetId);
+                    int v = mapped != null ? mapped : 0;
+                    if (v != t.assetId) { t.assetId = v; changed = true; }
+                }
+                if (t.targetAssetId != 0) {
+                    Integer mapped = oldToNewAssetId.get(t.targetAssetId);
+                    int v = mapped != null ? mapped : 0;
+                    if (v != t.targetAssetId) { t.targetAssetId = v; changed = true; }
+                }
+            }
+            if (t.assetSubItemId != 0) {
+                Integer mapped = oldToNewSubItemId != null
+                        ? oldToNewSubItemId.get(t.assetSubItemId) : null;
+                int v = mapped != null ? mapped : 0;
+                if (v != t.assetSubItemId) { t.assetSubItemId = v; changed = true; }
+            }
+            if (t.targetAssetSubItemId != 0) {
+                Integer mapped = oldToNewSubItemId != null
+                        ? oldToNewSubItemId.get(t.targetAssetSubItemId) : null;
+                int v = mapped != null ? mapped : 0;
+                if (v != t.targetAssetSubItemId) { t.targetAssetSubItemId = v; changed = true; }
+            }
+            if (changed) db.transactionDao().update(t);
+        }
+    }
+
+    /** 账单尚未入库时，先把内存对象里的资产/子项引用映射为本机 id。 */
+    public static void remapTransactionIdsInMemory(
+            Transaction t, Map<Integer, Integer> oldToNewAssetId,
+            Map<Integer, Integer> oldToNewSubItemId) {
+        if (t == null) return;
+        if (oldToNewAssetId != null) {
+            if (t.assetId != 0) {
+                Integer mapped = oldToNewAssetId.get(t.assetId);
+                t.assetId = mapped != null ? mapped : 0;
+            }
+            if (t.targetAssetId != 0) {
+                Integer mapped = oldToNewAssetId.get(t.targetAssetId);
+                t.targetAssetId = mapped != null ? mapped : 0;
+            }
+        }
+        if (t.assetSubItemId != 0) {
+            Integer mapped = oldToNewSubItemId != null
+                    ? oldToNewSubItemId.get(t.assetSubItemId) : null;
+            t.assetSubItemId = mapped != null ? mapped : 0;
+        }
+        if (t.targetAssetSubItemId != 0) {
+            Integer mapped = oldToNewSubItemId != null
+                    ? oldToNewSubItemId.get(t.targetAssetSubItemId) : null;
+            t.targetAssetSubItemId = mapped != null ? mapped : 0;
         }
     }
 

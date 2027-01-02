@@ -179,9 +179,13 @@ public class WebdavSettingsActivity extends AppCompatActivity {
                                         }
                                     }
 
-                                    // 恢复资产子项（资产 id 不变，恒等映射）
-                                    BackupManager.restoreAssetSubItems(
-                                            getApplicationContext(), data, null);
+                                    // 恢复资产子项（资产 id 不变，恒等映射）；
+                                    // 子项 id 重新生成，账单子项引用同步映射
+                                    java.util.Map<Integer, Integer> subItemIdMap =
+                                            BackupManager.restoreAssetSubItems(
+                                                    getApplicationContext(), data, null);
+                                    BackupManager.remapRestoredTransactionIds(
+                                            db, null, subItemIdMap, null);
 
                                     // 恢复新目标
                                     if (data.goals != null && !data.goals.isEmpty()) {

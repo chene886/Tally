@@ -338,21 +338,28 @@ public class SettingsActivity extends AppCompatActivity {
             }
 
             List<Transaction> currentTransactions = new ArrayList<>(db.transactionDao().getAllTransactionsSync());
+            java.util.Set<Integer> importedTransactionIds = new java.util.HashSet<>();
             if (data.records != null) {
                 for (Transaction t : data.records) {
                     if (t == null) continue;
                     if (!isDuplicateTransaction(t, currentTransactions)) {
                         t.id = 0;
-                        db.transactionDao().insert(t);
+                        t.id = (int) db.transactionDao().insertAndReturnId(t);
+                        importedTransactionIds.add(t.id);
                         currentTransactions.add(t);
                         counts[0]++;
                     }
                 }
             }
 
+            java.util.Map<Integer, Integer> subItemIdMap = new java.util.HashMap<>();
             if (data.assetSubItems != null && !data.assetSubItems.isEmpty()) {
-                BackupManager.restoreAssetSubItems(getApplicationContext(), data, assetIdMap);
+                subItemIdMap = BackupManager.restoreAssetSubItems(
+                        getApplicationContext(), data, assetIdMap);
             }
+            // 资产/子项 id 重新生成后，把本次导入账单的引用同步映射（不动本地账单）
+            BackupManager.remapRestoredTransactionIds(
+                    db, assetIdMap, subItemIdMap, importedTransactionIds);
         });
 
         if (data.expenseCategories != null && !data.expenseCategories.isEmpty()) {
