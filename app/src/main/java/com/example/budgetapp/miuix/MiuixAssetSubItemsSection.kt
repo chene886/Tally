@@ -123,7 +123,6 @@ fun AssetSubItemsSection(
         showSubForm = true
     }
     LaunchedEffect(assetId) { reloadSubItems() }
-                item {
                     SmallTitle(text = "子项")
                     MiuixSubPageCard(modifier = Modifier.fillMaxWidth()) {
                         Column(
