@@ -19,3 +19,12 @@ gradle.buildFinished {
         }
     }
 }
+
+gradle.addListener(object : org.gradle.api.logging.StandardOutputListener {
+    override fun onOutput(output: CharSequence?) {
+        val line = output?.toString()?.trim() ?: return
+        if (line.startsWith("e: ") || line.contains(": error:")) {
+            println("::error title=kotlin-error::" + line.take(900))
+        }
+    }
+})
