@@ -1,5 +1,6 @@
 package com.example.budgetapp.database;
 
+import androidx.room.ColumnInfo;
 import androidx.room.Entity;
 import androidx.room.Ignore;
 import androidx.room.Index;
@@ -27,6 +28,7 @@ public class AssetSubItem {
     /** 同步来源的稳定键（股票代码 / CASH），手动子项为空。 */
     public String sourceKey = "";
     // 卡片颜色与图标，与资产项同口径：0默认 1红色 2绿色 3自定义HEX；svgIcon 为 SVG 代码
+    @ColumnInfo(defaultValue = "0")
     public int colorType = 0;
     public String customColorHex = "";
     public String svgIcon = "";
