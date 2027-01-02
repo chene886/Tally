@@ -18,7 +18,7 @@ import java.util.Map;
 
 /**
  * 汇率管理器：
- * - 在线模式优先拉取 exchangerate-api.com 实时汇率并本地缓存 24 小时；
+ * - 在线模式优先拉取 fawazahmed0 CDN 汇率（八位小数），失败兜底 open.er-api v6（六位小数），本地缓存 24 小时；
  * - 离线 / 纯本地模式 / 缓存未就绪时自动回退至内置常用币种参考汇率表，确保跨币种扣款与汇总永不静默 1:1 失真。
  */
 public class ExchangeRateManager {
@@ -28,8 +28,11 @@ public class ExchangeRateManager {
     private static final String KEY_LAST_UPDATE = "last_update_time";
     private static final String KEY_BASE_CURRENCY = "base_currency";
 
-    // 使用免费API: https://api.exchangerate-api.com/v4/latest/{base}
-    private static final String API_URL_TEMPLATE = "https://api.exchangerate-api.com/v4/latest/%s";
+    // 主源 fawazahmed0 CDN（八位小数，小写币种键）: .../currencies/{base}.min.json
+    private static final String PRIMARY_URL_TEMPLATE =
+            "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/%s.min.json";
+    // 兜底 open.er-api v6（六位小数，大写币种键）: https://open.er-api.com/v6/latest/{base}
+    private static final String FALLBACK_URL_TEMPLATE = "https://open.er-api.com/v6/latest/%s";
 
     // 缓存有效期：24小时
     private static final long CACHE_VALIDITY_MS = 24 * 60 * 60 * 1000L;
@@ -497,55 +500,95 @@ public class ExchangeRateManager {
             return;
         }
         com.example.budgetapp.util.AppExecutors.runOnNetwork(() -> {
-            try {
-                String urlString = String.format(API_URL_TEMPLATE, baseCurrency);
-                URL url = new URL(urlString);
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("GET");
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(10000);
-
-                int responseCode = conn.getResponseCode();
-                if (responseCode == 200) {
-                    BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream()));
-                    StringBuilder response = new StringBuilder();
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        response.append(line);
-                    }
-                    reader.close();
-
-                    JSONObject json = new JSONObject(response.toString());
-                    JSONObject rates = json.getJSONObject("rates");
-
-                    prefs.edit()
-                            .putString(KEY_RATES, rates.toString())
-                            .putString(KEY_BASE_CURRENCY, baseCurrency)
-                            .putLong(KEY_LAST_UPDATE, System.currentTimeMillis())
-                            .apply();
-
-                    Log.d(TAG, "Fetched rates from API for base: " + baseCurrency);
-
-                    if (targetCurrency != null) {
-                        if (rates.has(targetCurrency)) {
-                            double rate = rates.getDouble(targetCurrency);
-                            callback.onSuccess(rate);
-                        } else {
-                            callback.onSuccess(getEffectiveRateSync(context, baseCurrency, targetCurrency));
-                        }
-                    } else {
-                        callback.onSuccess(1.0);
-                    }
+            // 主源 fawazahmed0 CDN，失败兜底 open.er-api v6
+            JSONObject rates = fetchPrimaryRates(baseCurrency);
+            String source = "fawazahmed0";
+            if (rates == null) {
+                rates = fetchFallbackRates(baseCurrency);
+                source = "open.er-api";
+            }
+            if (rates == null) {
+                callback.onError("汇率接口请求失败");
+                return;
+            }
+            prefs.edit()
+                    .putString(KEY_RATES, rates.toString())
+                    .putString(KEY_BASE_CURRENCY, baseCurrency)
+                    .putLong(KEY_LAST_UPDATE, System.currentTimeMillis())
+                    .apply();
+            Log.d(TAG, "Fetched rates from " + source + " for base: " + baseCurrency);
+            if (targetCurrency != null) {
+                if (rates.has(targetCurrency)) {
+                    callback.onSuccess(rates.optDouble(targetCurrency, 1.0));
                 } else {
-                    callback.onError("API返回错误: " + responseCode);
+                    callback.onSuccess(getEffectiveRateSync(context, baseCurrency, targetCurrency));
                 }
-
-                conn.disconnect();
-            } catch (Exception e) {
-                Log.e(TAG, "Error fetching rates", e);
-                callback.onError("网络错误: " + e.getMessage());
+            } else {
+                callback.onSuccess(1.0);
             }
         });
+    }
+
+    /** 主源：{date, cny:{hkd:1.17620293,...}} 小写键，归一化为大写键 rates。失败返回 null。 */
+    private JSONObject fetchPrimaryRates(String baseCurrency) {
+        try {
+            String baseLower = baseCurrency.toLowerCase(Locale.ROOT);
+            JSONObject json = httpGetJson(String.format(PRIMARY_URL_TEMPLATE, baseLower));
+            if (json == null) return null;
+            JSONObject raw = json.optJSONObject(baseLower);
+            if (raw == null) return null;
+            JSONObject rates = new JSONObject();
+            java.util.Iterator<String> keys = raw.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                double v = raw.optDouble(k, -1.0);
+                if (v > 0.0 && k.length() == 3) {
+                    rates.put(k.toUpperCase(Locale.ROOT), v);
+                }
+            }
+            return rates.length() > 0 ? rates : null;
+        } catch (Exception e) {
+            Log.e(TAG, "Primary rate source failed", e);
+            return null;
+        }
+    }
+
+    /** 兜底：{rates:{HKD:1.174104,...}} 大写键。失败返回 null。 */
+    private JSONObject fetchFallbackRates(String baseCurrency) {
+        try {
+            JSONObject json = httpGetJson(String.format(FALLBACK_URL_TEMPLATE, baseCurrency));
+            if (json == null) return null;
+            JSONObject rates = json.optJSONObject("rates");
+            return (rates != null && rates.length() > 0) ? rates : null;
+        } catch (Exception e) {
+            Log.e(TAG, "Fallback rate source failed", e);
+            return null;
+        }
+    }
+
+    private JSONObject httpGetJson(String urlString) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(urlString);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            if (conn.getResponseCode() != 200) return null;
+            BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+            StringBuilder response = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                response.append(line);
+            }
+            reader.close();
+            return new JSONObject(response.toString());
+        } catch (Exception e) {
+            Log.e(TAG, "HTTP GET failed: " + urlString, e);
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     public void clearCache() {
