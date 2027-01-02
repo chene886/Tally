@@ -183,11 +183,7 @@ fun MiuixSettingsScreen(
     }
 
     val colorModeLabel = ThemeConfig.MIUIX_COLOR_MODE_LABELS.getOrElse(colorMode) { "跟随系统" }
-    LaunchedEffect(Unit) {
-        if (!appPrefs.getBoolean("is_premium_activated", false)) {
-            showPremiumDialog = true
-        }
-    }
+    // 赞赏/激活弹窗不再自动弹出（用户要求）；捐赠入口仍在设置-关于里手动打开
     val navState = rememberMiuixNavStackState<MiuixSettingsRoute>(MiuixSettingsRoute.Root)
     val financeViewModel = remember(activity) {
         ViewModelProvider(activity)[FinanceViewModel::class.java]
@@ -200,9 +196,6 @@ fun MiuixSettingsScreen(
             state = navState,
             onPoppedToRoot = {
                 refreshRootSummary()
-                if (!appPrefs.getBoolean("is_premium_activated", false)) {
-                    showPremiumDialog = true
-                }
             }
         ) { route ->
             val popPage: () -> Unit = {
