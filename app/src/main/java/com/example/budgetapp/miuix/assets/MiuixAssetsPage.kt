@@ -807,7 +807,8 @@ class MiuixAssetsPage(
         // 子项/持仓展开区在资产项卡片内部展示（不再单独出小卡片）；
         // 添加/编辑/排序子项在资产项编辑页管理，资产页只看。
         val subItemsContent: @Composable () -> Unit = {
-            if (item.type != 4) {
+            // 子项为 0 时完全隐藏展开/折叠入口，有子项才显示
+            if (item.type != 4 && subItems.isNotEmpty()) {
                 AssetSubItemsToggle(
                     item = item,
                     subItems = subItems,
