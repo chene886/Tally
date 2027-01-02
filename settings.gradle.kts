@@ -31,3 +31,19 @@ dependencyResolutionManagement {
 
 rootProject.name = "柏芸记账"
 include(":app")
+
+// 临时诊断：把构建失败原因打成 GitHub 注解便于远程查看（修复后移除）
+gradle.buildFinished {
+    val failure = this.failure
+    if (failure != null) {
+        var cause: Throwable? = failure
+        var depth = 0
+        while (cause != null && depth < 6) {
+            val msg = (cause.message ?: cause.toString())
+                .replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            println("::error title=BUILDFAIL$depth::$msg")
+            cause = cause.cause
+            depth++
+        }
+    }
+}
