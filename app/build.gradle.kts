@@ -172,7 +172,7 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
 }
 
-// 临时诊断（反射版）：把编译错误行输出为 GitHub Actions annotation（定位后移除）
+// 临时诊断（反射版，重触发构建）：把编译错误行输出为 GitHub Actions annotation（定位后移除）
 val diagCaptured = java.util.Collections.synchronizedList(mutableListOf<String>())
 try {
     val services = gradle.javaClass.getMethod("getServices").invoke(gradle)
