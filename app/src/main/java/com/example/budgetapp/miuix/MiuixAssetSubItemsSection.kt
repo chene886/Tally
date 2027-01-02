@@ -136,6 +136,17 @@ fun AssetSubItemsSection(
     var subCustomColor by remember { mutableStateOf(Color(0xFF3482FF)) }
     var subSvg by remember { mutableStateOf("") }
     var subCurrencyIndex by remember { mutableIntStateOf(0) }
+    // 行情绑定表单：0不绑定 1场内股票ETF 2场外基金 3银行理财 4年化计提
+    var quoteTypeIndex by remember { mutableIntStateOf(0) }
+    var quoteMarketIndex by remember { mutableIntStateOf(0) } // 0自动 1沪 2深 3港 4美
+    var quoteCode by remember { mutableStateOf("") }
+    var quoteShares by remember { mutableStateOf("") }
+    var quoteCost by remember { mutableStateOf("") }
+    var quotePrincipal by remember { mutableStateOf("") }
+    var quoteRate by remember { mutableStateOf("") }
+    var quoteStart by remember { mutableStateOf("") }
+    val quoteTypeOptions = listOf("不绑定（手动金额）", "场内股票/ETF", "场外基金", "银行理财", "年化计提（估算）")
+    val quoteMarketOptions = listOf("自动识别", "沪市", "深市", "港股", "美股")
     val currencyDisplays = remember { com.example.budgetapp.util.CurrencyUtils.CURRENCY_DISPLAY.toList() }
     val currencySymbols = remember { com.example.budgetapp.util.CurrencyUtils.CURRENCY_SYMBOLS.toList() }
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
@@ -176,6 +187,27 @@ fun AssetSubItemsSection(
             sub?.currencySymbol?.takeIf { it.isNotEmpty() }
                 ?: AssetSubItemManager.defaultCurrencySymbol()
         ).coerceAtLeast(0)
+        quoteTypeIndex = (sub?.quoteType ?: 0).coerceIn(0, 4)
+        quoteMarketIndex = when (sub?.quoteMarket?.lowercase()) {
+            "sh" -> 1; "sz" -> 2; "hk" -> 3; "us" -> 4; else -> 0
+        }
+        quoteCode = sub?.quoteCode.orEmpty()
+        quoteShares = if (sub != null && sub.quoteShares > 0) {
+            String.format(Locale.US, "%s", sub.quoteShares.toString().trimEnd('0').trimEnd('.'))
+        } else ""
+        quoteCost = if (sub != null && sub.quoteCostPrice > 0) sub.quoteCostPrice.toString() else ""
+        quotePrincipal = if (sub != null && sub.quotePrincipal > 0) {
+            String.format(Locale.US, "%.2f", sub.quotePrincipal)
+        } else ""
+        quoteRate = if (sub != null && sub.quoteAnnualRate > 0) {
+            String.format(Locale.US, "%s", (sub.quoteAnnualRate * 100).toString().trimEnd('0').trimEnd('.'))
+        } else ""
+        quoteStart = if (sub != null && sub.quoteAccrualStart > 0) {
+            java.text.SimpleDateFormat("yyyy-MM-dd", Locale.CHINA)
+                .format(java.util.Date(sub.quoteAccrualStart))
+        } else {
+            java.text.SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(java.util.Date())
+        }
         showSubForm = true
     }
     LaunchedEffect(assetId) { reloadSubItems() }
@@ -283,7 +315,13 @@ fun AssetSubItemsSection(
                                             Text(
                                                 text = AssetSubItemManager.effectiveCurrency(sub, null) +
                                                     String.format(Locale.US, "%.2f", sub.amount) +
-                                                    if (sub.source == AssetSubItem.SOURCE_THS) " · 同花顺同步" else "",
+                                                    when {
+                                                        sub.source == AssetSubItem.SOURCE_THS -> " · 同花顺同步"
+                                                        sub.isQuoteBound() && sub.quoteCode.isNotEmpty() ->
+                                                            " · 行情 ${sub.quoteCode}"
+                                                        sub.isQuoteBound() -> " · 年化计提估算"
+                                                        else -> ""
+                                                    },
                                                 fontSize = 12.sp,
                                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                             )
@@ -413,23 +451,112 @@ fun AssetSubItemsSection(
                     label = "子项名称", singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                TextField(
-                    value = subAmount, onValueChange = { subAmount = sanitizeSubDecimal(it) },
-                    label = "金额", singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth()
+                SuperDropdown(
+                    title = "行情绑定",
+                    items = quoteTypeOptions,
+                    selectedIndex = quoteTypeIndex,
+                    onSelectedIndexChange = { quoteTypeIndex = it }
                 )
+                if (quoteTypeIndex == 0) {
+                    TextField(
+                        value = subAmount, onValueChange = { subAmount = sanitizeSubDecimal(it) },
+                        label = "金额", singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    if (quoteTypeIndex == 1) {
+                        SuperDropdown(
+                            title = "市场",
+                            items = quoteMarketOptions,
+                            selectedIndex = quoteMarketIndex,
+                            onSelectedIndexChange = { quoteMarketIndex = it }
+                        )
+                    }
+                    if (quoteTypeIndex != 4) {
+                        TextField(
+                            value = quoteCode, onValueChange = { quoteCode = it.trim() },
+                            label = when (quoteTypeIndex) {
+                                1 -> "代码（如 510300 / 00700 / AAPL）"
+                                2 -> "基金代码（6 位）"
+                                else -> "理财产品代码（如 120091A）"
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        TextField(
+                            value = quoteShares, onValueChange = { quoteShares = sanitizeSubDecimal(it) },
+                            label = "持有份额", singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        TextField(
+                            value = quoteCost, onValueChange = { quoteCost = sanitizeSubDecimal(it) },
+                            label = "成本价（可选）", singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (quoteTypeIndex == 3 || quoteTypeIndex == 4) {
+                        TextField(
+                            value = quotePrincipal, onValueChange = { quotePrincipal = sanitizeSubDecimal(it) },
+                            label = if (quoteTypeIndex == 4) "本金" else "本金（净值接不通时年化估算用，可选）",
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        TextField(
+                            value = quoteRate, onValueChange = { quoteRate = sanitizeSubDecimal(it) },
+                            label = "预期年化 %（如 2.1）", singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        TextField(
+                            value = quoteStart, onValueChange = { quoteStart = it.trim() },
+                            label = "起息日期（yyyy-MM-dd）", singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Text(
+                        text = "金额 = 份额 × 最新价自动浮动，打开资产页自动刷新；买入卖出改份额即可。",
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    if (editingSubId != 0) {
+                        TextButton(
+                            text = "立即刷新行情",
+                            onClick = {
+                                val targetId = editingSubId
+                                Thread {
+                                    val ok = com.example.budgetapp.securities.SubItemQuoteManager
+                                        .refreshOneSync(context, targetId)
+                                    mainHandler.post {
+                                        Toast.makeText(
+                                            context,
+                                            if (ok) "行情已刷新" else "刷新失败，已保留原金额（先保存绑定再刷新）",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        reloadSubItems()
+                                    }
+                                }.start()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
                 TextField(
                     value = subNote, onValueChange = { subNote = it },
                     label = "备注（可选）", singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                SuperDropdown(
-                    title = "币种",
-                    items = currencyDisplays,
-                    selectedIndex = subCurrencyIndex,
-                    onSelectedIndexChange = { subCurrencyIndex = it }
-                )
+                if (quoteTypeIndex == 0) {
+                    SuperDropdown(
+                        title = "币种",
+                        items = currencyDisplays,
+                        selectedIndex = subCurrencyIndex,
+                        onSelectedIndexChange = { subCurrencyIndex = it }
+                    )
+                }
                 SuperDropdown(
                     title = "卡片颜色",
                     items = colorOptions,
@@ -479,10 +606,24 @@ fun AssetSubItemsSection(
                     TextButton(
                         text = "保存",
                         onClick = {
-                            val nm = subName.trim()
+                            val qType = quoteTypeIndex
+                            val qCode = quoteCode.trim()
+                            val nm = subName.trim().ifEmpty { qCode }
                             val amt = subAmount.trim().toDoubleOrNull()
-                            if (nm.isEmpty() || amt == null) {
-                                Toast.makeText(context, "请输入子项名称和有效金额", Toast.LENGTH_SHORT).show()
+                            val shares = quoteShares.trim().toDoubleOrNull() ?: 0.0
+                            val principal = quotePrincipal.trim().toDoubleOrNull() ?: 0.0
+                            val valid = when (qType) {
+                                0 -> nm.isNotEmpty() && amt != null
+                                4 -> nm.isNotEmpty() && principal > 0
+                                3 -> nm.isNotEmpty() && qCode.isNotEmpty() && (shares > 0 || principal > 0)
+                                else -> nm.isNotEmpty() && qCode.isNotEmpty() && shares > 0
+                            }
+                            if (!valid) {
+                                Toast.makeText(
+                                    context,
+                                    if (qType == 0) "请输入子项名称和有效金额" else "请输入代码和持有份额（年化计请输入本金）",
+                                    Toast.LENGTH_SHORT
+                                ).show()
                                 return@TextButton
                             }
                             // 非法 SVG 不保存不崩溃，给提示（解析已在 helper 内捕获异常）
@@ -494,28 +635,91 @@ fun AssetSubItemsSection(
                                 return@TextButton
                             }
                             val targetAssetId = assetId
+                            val editId = editingSubId
+                            val noteText = subNote.trim()
+                            val colorIdx = subColorIndex
+                            val customHex = if (subColorIndex == 3) subCustomHex else ""
+                            val manualCurrency = currencySymbols.getOrElse(subCurrencyIndex) { "¥" }
+                            val marketSel = quoteMarketIndex
+                            val cost = quoteCost.trim().toDoubleOrNull() ?: 0.0
+                            val rate = (quoteRate.trim().toDoubleOrNull() ?: 0.0) / 100.0
+                            val startMs = try {
+                                java.text.SimpleDateFormat("yyyy-MM-dd", Locale.CHINA)
+                                    .parse(quoteStart.trim())?.time ?: System.currentTimeMillis()
+                            } catch (_: Exception) {
+                                System.currentTimeMillis()
+                            }
                             showSubForm = false
                             Thread {
                                 val db = AppDatabase.getDatabase(context)
-                                if (editingSubId == 0) {
-                                    AssetSubItemManager.addManual(
-                                        db, targetAssetId, nm, amt, subNote.trim(),
-                                        subColorIndex, if (subColorIndex == 3) subCustomHex else "", normalizedSvg,
-                                        currencySymbols.getOrElse(subCurrencyIndex) { "¥" }
-                                    )
+                                val existing = if (editId != 0) {
+                                    db.assetSubItemDao().getByAssetSync(targetAssetId)
+                                        .firstOrNull { it.id == editId }
+                                } else null
+                                val itm = existing ?: AssetSubItem().apply {
+                                    assetId = targetAssetId
+                                    sortOrder = (db.assetSubItemDao().getByAssetSync(targetAssetId)
+                                        .maxOfOrNull { it.sortOrder } ?: -1) + 1
+                                    createdAt = System.currentTimeMillis()
+                                }
+                                itm.name = nm
+                                itm.note = noteText
+                                itm.colorType = colorIdx
+                                itm.customColorHex = customHex
+                                itm.svgIcon = normalizedSvg
+                                if (qType == 0) {
+                                    // 解绑/手动：金额冻结为当前值（手动输入优先），变回手动子项
+                                    itm.source = AssetSubItem.SOURCE_MANUAL
+                                    itm.quoteType = AssetSubItem.QUOTE_NONE
+                                    itm.quoteMarket = ""
+                                    itm.quoteCode = ""
+                                    itm.amount = amt ?: itm.amount
+                                    itm.currencySymbol = manualCurrency
                                 } else {
-                                    subItems.firstOrNull { it.id == editingSubId }?.let { itm ->
-                                        itm.name = nm
-                                        itm.amount = amt
-                                        itm.note = subNote.trim()
-                                        itm.colorType = subColorIndex
-                                        itm.customColorHex = if (subColorIndex == 3) subCustomHex else ""
-                                        itm.svgIcon = normalizedSvg
-                                        itm.currencySymbol = currencySymbols.getOrElse(subCurrencyIndex) { "¥" }
-                                        AssetSubItemManager.updateManual(db, itm)
+                                    itm.source = AssetSubItem.SOURCE_QUOTE
+                                    itm.quoteType = qType
+                                    itm.quoteMarket = when (qType) {
+                                        1 -> when (marketSel) {
+                                            1 -> "sh"; 2 -> "sz"; 3 -> "hk"; 4 -> "us"
+                                            else -> com.example.budgetapp.securities.SubItemQuoteManager
+                                                .inferMarket(qCode)
+                                        }
+                                        2 -> "otc"
+                                        else -> "bank"
+                                    }
+                                    itm.quoteCode = if (qType == 4) "" else
+                                        com.example.budgetapp.securities.SubItemQuoteManager
+                                            .normalizeCode(itm.quoteMarket, qCode)
+                                    itm.quoteShares = shares
+                                    itm.quoteCostPrice = cost
+                                    itm.quotePrincipal = principal
+                                    itm.quoteAnnualRate = rate
+                                    itm.quoteAccrualStart = startMs
+                                    itm.currencySymbol = com.example.budgetapp.securities
+                                        .SubItemQuoteManager.currencyFor(itm)
+                                    // 金额先按已有价格/成本估算，刷新后以行情为准
+                                    if (itm.quoteLastPrice > 0 && shares > 0) {
+                                        itm.amount = Math.round(shares * itm.quoteLastPrice * 100.0) / 100.0
+                                    } else if (qType == 4 || (qType == 3 && shares <= 0)) {
+                                        itm.amount = principal
+                                    } else if (cost > 0 && shares > 0 && existing == null) {
+                                        itm.amount = Math.round(shares * cost * 100.0) / 100.0
                                     }
                                 }
+                                itm.updatedAt = System.currentTimeMillis()
+                                val savedId = if (existing == null) {
+                                    db.assetSubItemDao().insert(itm).toInt()
+                                } else {
+                                    db.assetSubItemDao().update(itm)
+                                    itm.id
+                                }
+                                AssetSubItemManager.recomputeParent(db, targetAssetId)
                                 reloadSubItems()
+                                if (qType != 0) {
+                                    com.example.budgetapp.securities.SubItemQuoteManager
+                                        .refreshOneSync(context, savedId)
+                                    reloadSubItems()
+                                }
                             }.start()
                         },
                         modifier = Modifier.weight(1f)

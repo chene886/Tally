@@ -321,6 +321,7 @@ class MiuixAssetsPage(
 
         LaunchedEffect(Unit) {
             ThsSecuritiesSync.maybeAutoSync(activity)
+            com.example.budgetapp.securities.SubItemQuoteManager.maybeAutoRefresh(activity)
         }
 
         LaunchedEffect(assetCategories) {
@@ -1050,8 +1051,19 @@ class MiuixAssetsPage(
             null
         }
         fun part(i: Int): Double? = thsParts?.getOrNull(i)?.toDoubleOrNull()
-        val todayProfit = part(4)
-        val todayPct = part(5)
+        // 行情绑定子项：今日涨跌 = 份额 × (最新价 - 昨收/上一净值)；年化计提按本金差
+        val quoteBound = sub.isQuoteBound()
+        val quoteChange = if (quoteBound && sub.quoteLastPrice > 0 && sub.quotePrevClose > 0) {
+            val base = if (sub.quoteType == AssetSubItem.QUOTE_ACCRUAL ||
+                (sub.quoteType == AssetSubItem.QUOTE_BANK_NAV && sub.quoteShares <= 0)
+            ) sub.quotePrincipal else sub.quoteShares
+            base * (sub.quoteLastPrice - sub.quotePrevClose)
+        } else null
+        val quotePct = if (quoteBound && sub.quotePrevClose > 0 && sub.quoteLastPrice > 0) {
+            (sub.quoteLastPrice - sub.quotePrevClose) / sub.quotePrevClose * 100
+        } else null
+        val todayProfit = part(4) ?: quoteChange
+        val todayPct = part(5) ?: quotePct
         val change = todayProfit ?: part(6)
         val red = Color(0xFFE53935)
         val green = Color(0xFF43A047)
@@ -1066,6 +1078,50 @@ class MiuixAssetsPage(
                 part(3)?.let {
                     if (isNotEmpty()) append(" · ")
                     append(String.format(Locale.CHINA, "现价 %.2f", it))
+                }
+            }
+        } else if (quoteBound) {
+            buildString {
+                when (sub.quoteType) {
+                    AssetSubItem.QUOTE_ACCRUAL -> {
+                        append("年化计提估算")
+                        if (sub.quoteAnnualRate > 0) {
+                            append(String.format(Locale.CHINA, " · %.2f%%", sub.quoteAnnualRate * 100))
+                        }
+                    }
+                    AssetSubItem.QUOTE_BANK_NAV -> {
+                        append(sub.quoteCode.orEmpty())
+                        if (sub.quoteShares > 0) {
+                            append(String.format(Locale.CHINA, " · %,.2f 份", sub.quoteShares))
+                        }
+                        if (sub.quoteLastPrice > 0) {
+                            append(String.format(Locale.CHINA, " × 净值 %.4f", sub.quoteLastPrice))
+                        } else if (sub.quoteAnnualRate > 0) {
+                            append(String.format(Locale.CHINA, " · 年化估算 %.2f%%", sub.quoteAnnualRate * 100))
+                        }
+                        if (sub.quoteTime > 0) {
+                            append(" · 净值 " + java.text.SimpleDateFormat("MM-dd", Locale.CHINA)
+                                .format(java.util.Date(sub.quoteTime)))
+                        }
+                    }
+                    else -> {
+                        append(sub.quoteCode.orEmpty())
+                        if (sub.quoteShares > 0) {
+                            append(String.format(Locale.CHINA, " · %,.2f 份", sub.quoteShares))
+                        }
+                        if (sub.quoteLastPrice > 0) {
+                            val priceFmt = if (sub.quoteType == AssetSubItem.QUOTE_OTC_FUND) " × 净值 %.4f" else " × %.3f"
+                            append(String.format(Locale.CHINA, priceFmt, sub.quoteLastPrice))
+                        }
+                        if (sub.quoteType == AssetSubItem.QUOTE_OTC_FUND && sub.quoteTime > 0) {
+                            append(" · 净值 " + java.text.SimpleDateFormat("MM-dd", Locale.CHINA)
+                                .format(java.util.Date(sub.quoteTime)))
+                        }
+                    }
+                }
+                if (sub.quoteCostPrice > 0 && sub.quoteLastPrice > 0 && sub.quoteShares > 0) {
+                    val pnl = sub.quoteShares * (sub.quoteLastPrice - sub.quoteCostPrice)
+                    append(String.format(Locale.CHINA, " · 持仓盈亏 %+.2f", pnl))
                 }
             }
         } else {
@@ -1094,7 +1150,7 @@ class MiuixAssetsPage(
                     }
                 )
                 .then(
-                    if (sub.source == AssetSubItem.SOURCE_MANUAL) {
+                    if (sub.source == AssetSubItem.SOURCE_MANUAL || sub.isQuoteBound()) {
                         Modifier.clickable { MiuixAssetEditorActivity.startForEdit(activity, item.id) }
                     } else {
                         Modifier
@@ -1319,8 +1375,8 @@ class MiuixAssetsPage(
     }
 
     /**
-     * 分类大卡片：顶部是分类标题行（箭头折叠/展开、点标题切到该分类标签、
-     * 项数与分类总资产），下方在同一张大卡片内列组内资产小卡片；
+     * 分类大卡片：顶部是分类标题行（只有点分类标题文字切到该分类标签，
+     * 点标题行其他地方含箭头/项数/金额/空白均为折叠/展开），下方列组内资产小卡片；
      * 折叠时只剩标题行。外层用半透明 surface 与内层实心资产卡片拉开层次，
      * 自定义壁纸背景时走毛玻璃，与资产卡片保持一致。
      */
@@ -1351,17 +1407,16 @@ class MiuixAssetsPage(
                 .background(colors.surfaceContainer.copy(alpha = 0.55f))
         }
         Column(modifier = outerModifier) {
+            // 标题行整行点击折叠/展开；只有分类标题文字本身点击跳转分类标签
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable { onToggleCollapsed() }
                     .padding(start = 8.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable { onToggleCollapsed() },
+                    modifier = Modifier.size(32.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -1373,7 +1428,6 @@ class MiuixAssetsPage(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .then(if (onHeaderClick != null) Modifier.clickable { onHeaderClick() } else Modifier)
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1383,7 +1437,11 @@ class MiuixAssetsPage(
                         fontWeight = FontWeight.SemiBold,
                         color = colors.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onHeaderClick?.invoke() ?: onToggleCollapsed() }
+                            .padding(horizontal = 2.dp, vertical = 2.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(

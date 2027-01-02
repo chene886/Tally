@@ -164,6 +164,11 @@ public final class AssetSubItemManager {
         if (subItemId > 0) {
             for (AssetSubItem sub : db.assetSubItemDao().getByAssetSync(asset.id)) {
                 if (sub.id == subItemId) {
+                    // 行情绑定/同花顺同步子项金额由外部维护，增减落未分配子项保汇总
+                    if (sub.source != AssetSubItem.SOURCE_MANUAL) {
+                        applyDelta(db, asset, delta);
+                        return;
+                    }
                     sub.amount += delta;
                     sub.updatedAt = System.currentTimeMillis();
                     db.assetSubItemDao().update(sub);

@@ -1105,8 +1105,8 @@ public class FinanceViewModel extends AndroidViewModel {
                 if (sub.id == fromSubId) fromSub = sub;
                 if (sub.id == toSubId) toSub = sub;
             }
-            if ((fromSubId > 0 && (fromSub == null || fromSub.source == AssetSubItem.SOURCE_THS))
-                    || (toSubId > 0 && (toSub == null || toSub.source == AssetSubItem.SOURCE_THS))) {
+            if ((fromSubId > 0 && (fromSub == null || fromSub.source != AssetSubItem.SOURCE_MANUAL))
+                    || (toSubId > 0 && (toSub == null || toSub.source != AssetSubItem.SOURCE_MANUAL))) {
                 return;
             }
             // 重新读父资产，避免用过期金额

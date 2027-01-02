@@ -13,7 +13,7 @@ import java.util.concurrent.Executors;
 @Database(entities = {Transaction.class, AssetAccount.class, Goal.class, RecurringRule.class,
         CategoryVector.class, CategoryAnchor.class, LedgerEntity.class,
         LedgerMemberEntity.class, SplitExpenseEntity.class, PendingOpEntity.class, BigItem.class,
-        AssetSubItem.class}, version = 46, exportSchema = true)
+        AssetSubItem.class}, version = 47, exportSchema = true)
 public abstract class AppDatabase extends RoomDatabase {
 
     public abstract TransactionDao transactionDao();
@@ -567,6 +567,24 @@ public abstract class AppDatabase extends RoomDatabase {
         }
     };
 
+    // 【子项行情绑定】46 -> 47：asset_sub_items 加行情绑定字段（代码+份额自动浮动）。
+    static final Migration MIGRATION_46_47 = new Migration(46, 47) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE `asset_sub_items` ADD COLUMN `quoteType` INTEGER NOT NULL DEFAULT 0");
+            database.execSQL("ALTER TABLE `asset_sub_items` ADD COLUMN `quoteMarket` TEXT DEFAULT ''");
+            database.execSQL("ALTER TABLE `asset_sub_items` ADD COLUMN `quoteCode` TEXT DEFAULT ''");
+            database.execSQL("ALTER TABLE `asset_sub_items` ADD COLUMN `quoteShares` REAL NOT NULL DEFAULT 0");
+            database.execSQL("ALTER TABLE `asset_sub_items` ADD COLUMN `quoteCostPrice` REAL NOT NULL DEFAULT 0");
+            database.execSQL("ALTER TABLE `asset_sub_items` ADD COLUMN `quoteLastPrice` REAL NOT NULL DEFAULT 0");
+            database.execSQL("ALTER TABLE `asset_sub_items` ADD COLUMN `quotePrevClose` REAL NOT NULL DEFAULT 0");
+            database.execSQL("ALTER TABLE `asset_sub_items` ADD COLUMN `quoteTime` INTEGER NOT NULL DEFAULT 0");
+            database.execSQL("ALTER TABLE `asset_sub_items` ADD COLUMN `quotePrincipal` REAL NOT NULL DEFAULT 0");
+            database.execSQL("ALTER TABLE `asset_sub_items` ADD COLUMN `quoteAnnualRate` REAL NOT NULL DEFAULT 0");
+            database.execSQL("ALTER TABLE `asset_sub_items` ADD COLUMN `quoteAccrualStart` INTEGER NOT NULL DEFAULT 0");
+        }
+    };
+
     private static void ensureDefaultLedgerRow(@NonNull SupportSQLiteDatabase db) {
         try (android.database.Cursor c = db.query("SELECT COUNT(*) FROM `ledgers`")) {
             if (c.moveToFirst() && c.getInt(0) == 0) {
@@ -658,7 +676,7 @@ public abstract class AppDatabase extends RoomDatabase {
                         MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
                         MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26,
                         MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29,
-                        MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41, MIGRATION_41_42, MIGRATION_42_43, MIGRATION_43_44, MIGRATION_44_45, MIGRATION_45_46
+                        MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41, MIGRATION_41_42, MIGRATION_42_43, MIGRATION_43_44, MIGRATION_44_45, MIGRATION_45_46, MIGRATION_46_47
                 );
         if (factory != null) {
             builder.openHelperFactory(factory);
