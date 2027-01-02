@@ -948,7 +948,7 @@ class MiuixAssetsPage(
     }
 
     /**
-     * 通用子项面板：子项名称/金额/占父资产项百分比及占比条；
+     * 通用子项面板：子项名称/金额/占父资产项百分比；
      * 手动子项点行编辑，底部可新增；证券持仓子项由同步维护不可手动改。
      * 有子项时父项金额=子项之和（AssetSubItemManager 重算）。
      */
@@ -1072,7 +1072,10 @@ class MiuixAssetsPage(
                 )
                 .padding(horizontal = 10.dp, vertical = 8.dp)
         ) {
-            Row(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 if (AssetIconHelper.hasSvgIcon(sub.svgIcon)) {
                     AssetSvgIconView(svg = sub.svgIcon, modifier = Modifier.size(24.dp))
                     Spacer(modifier = Modifier.width(10.dp))
@@ -1084,8 +1087,15 @@ class MiuixAssetsPage(
                         fontWeight = FontWeight.SemiBold,
                         color = mainTextColor
                     )
-                    if (subText.isNotEmpty()) {
-                        Text(text = subText, fontSize = 12.sp, color = subTextColor)
+                    val leftSubText = buildString {
+                        append(subText)
+                        if (pct != null) {
+                            if (isNotEmpty()) append(" · ")
+                            append(String.format(Locale.CHINA, "占该项 %.1f%%", pct))
+                        }
+                    }
+                    if (leftSubText.isNotEmpty()) {
+                        Text(text = leftSubText, fontSize = 12.sp, color = subTextColor)
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
@@ -1123,27 +1133,6 @@ class MiuixAssetsPage(
                             }
                         )
                     }
-                    if (pct != null) {
-                        Text(
-                            text = String.format(Locale.CHINA, "占该项 %.1f%%", pct),
-                            fontSize = 12.sp,
-                            color = subTextColor
-                        )
-                    }
-                }
-            }
-            if (pct != null) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(4.dp)
-                        .background(colors.surfaceVariant, RoundedCornerShape(2.dp))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth((pct / 100).toFloat().coerceIn(0f, 1f))
-                            .height(4.dp)
-                            .background(colors.primary, RoundedCornerShape(2.dp))
-                    )
                 }
             }
         }
@@ -1219,7 +1208,10 @@ class MiuixAssetsPage(
         val red = Color(0xFFE53935)
         val green = Color(0xFF43A047)
         Column(modifier = Modifier.fillMaxWidth()) {
-            Row(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = pos.optString("name").ifEmpty { pos.optString("code") },
@@ -1239,8 +1231,15 @@ class MiuixAssetsPage(
                             append(String.format(Locale.CHINA, "现价 %.2f", pos.optDouble("price")))
                         }
                     }
-                    if (sub.isNotEmpty()) {
-                        Text(text = sub, fontSize = 12.sp, color = colors.onSurfaceVariantSummary)
+                    val leftSub = buildString {
+                        append(sub)
+                        if (pct != null) {
+                            if (isNotEmpty()) append(" · ")
+                            append(String.format(Locale.CHINA, "占账户 %.1f%%", pct))
+                        }
+                    }
+                    if (leftSub.isNotEmpty()) {
+                        Text(text = leftSub, fontSize = 12.sp, color = colors.onSurfaceVariantSummary)
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
@@ -1277,27 +1276,6 @@ class MiuixAssetsPage(
                             }
                         )
                     }
-                    if (pct != null) {
-                        Text(
-                            text = String.format(Locale.CHINA, "占账户 %.1f%%", pct),
-                            fontSize = 12.sp,
-                            color = colors.onSurfaceVariantSummary
-                        )
-                    }
-                }
-            }
-            if (pct != null) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(4.dp)
-                        .background(colors.surfaceVariant, RoundedCornerShape(2.dp))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth((pct / 100).toFloat().coerceIn(0f, 1f))
-                            .height(4.dp)
-                            .background(colors.primary, RoundedCornerShape(2.dp))
-                    )
                 }
             }
         }
